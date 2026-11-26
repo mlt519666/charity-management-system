@@ -1,0 +1,22 @@
+server:
+  address: ${CHARITY_BIND_ADDRESS:127.0.0.1}
+  port: ${PORT:8080}
+  error:
+    include-message: never
+  servlet:
+    session:
+      cookie:
+        name: CHARITY_DEMO
+        http-only: true
+        same-site: strict
+      timeout: 30m
+spring:
+  datasource:
+    url: ${CHARITY_JDBC_URL:jdbc:mysql://127.0.0.1:3306/charity?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=DISABLED&allowPublicKeyRetrieval=true}
+    username: ${CHARITY_DB_USER:charity}
+    password: ${CHARITY_DB_PASSWORD:charity_local}
+    hikari:
+      maximum-pool-size: 8
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  flyway:
+    locations: classpath:db/migration

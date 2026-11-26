@@ -1,0 +1,328 @@
+package cn.charity.platform;
+
+import cn.charity.donation.MockChannel;
+import cn.charity.project.ProjectWorkflow;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Profile("local & !prod")
+public class LocalOperations {
+    private final JdbcClient db;
+    private final ProjectWorkflow audit;
+    private final MockChannel channel;
+
+    public LocalOperations(JdbcClient db, ProjectWorkflow audit, MockChannel channel) {
+        this.db=db;
+        this.audit=audit;
+        this.channel=channel;
+    }
+
+    public record Privacy(String nickname, String ageBand, boolean donationAnonymous, boolean plazaVisible,
+                          boolean interactionAllowed, long revision) {}
+    public record PrivacyInput(boolean donationAnonymous, boolean plazaVisible, boolean interactionAllowed, long revision) {}
+    public record PostInput(String kind,String body) {}
+    public record Post(String id,String kind,String body,String state,long reactions,OffsetDateTime createdAt) {}
+    public record ReportInput(String kind,String body,UUID projectId,UUID postId) {}
+    public record Report(String id,String caseKind,String body,String state,String resolution,OffsetDateTime createdAt) {}
+    public record Resolve(String state,String resolution) {}
+    public record Ticket(String id,String title,String state,String netFen,OffsetDateTime issuedAt) {}
+    public record Ledger(String id,String title,String transactionRef,String paidFen,String refundedFen,
+                         String netFen,OffsetDateTime paidAt) {}
+    public record User(String id,String nickname,String ageBand,String status,int points,boolean plazaVisible) {}
+    public record Audit(String id,String actorRef,String actionCode,String targetRef,String state,OffsetDateTime recordedAt) {}
+    public record Reconciliation(long payments,long refunds,String donationNetFen,String ledgerNetFen,long differences) {}
+    public record Donor(String reference,String amountFen,OffsetDateTime paidAt) {}
+    public record FeedingHistory(String id,int points,OffsetDateTime occurredAt) {}
+    public record GrowthInput(Integer pointsPerFeed) {}
+    record DonationTarget(String sourceHandoffId,long paidFen,long refundedFen) {}
+
+    private static final String POSTS = """
+        SELECT p.id,p.kind,p.body,p.state,p.created_at,
+               (SELECT COUNT(*) FROM plaza_reaction r WHERE r.post_id=p.id) reactions
+        FROM plaza_post p
+        """;
+    private static final String REPORTS = """
+        SELECT id,case_kind,body,state,resolution,created_at FROM support_ticket
+        """;
+    private static final String TICKETS = """
+        SELECT t.donation_id id,v.title,t.state,d.paid_fen-d.refunded_fen net_fen,t.issued_at
+        FROM donation_ticket t JOIN donation d ON d.id=t.donation_id
+        JOIN channel_project c ON c.id=d.channel_project_id JOIN project p ON p.id=c.project_id
+        JOIN project_version v ON v.project_id=p.id AND v.revision=p.published_revision
+        """;
+    private static final String LEDGER = """
+        SELECT d.id,v.title,d.provider_txn transaction_ref,d.paid_fen,d.refunded_fen,
+               d.paid_fen-d.refunded_fen net_fen,d.paid_at
+        FROM donation d JOIN channel_project c ON c.id=d.channel_project_id
+        JOIN project p ON p.id=c.project_id
+        JOIN project_version v ON v.project_id=p.id AND v.revision=p.published_revision
+        """;
+
+    public Privacy privacy(UUID user) {
+        return db.sql("""
+            SELECT u.nickname,u.age_band,p.donation_anonymous,p.plaza_visible,p.interaction_allowed,p.revision
+            FROM user_privacy p JOIN app_user u ON u.id=p.user_id WHERE p.user_id=:id
+            """).param("id",user.toString()).query(Privacy.class).optional().orElseThrow(ApiException::missing);
+    }
+
+    @Transactional
+    public Privacy setPrivacy(UUID user, PrivacyInput input) {
+        active(user);
+        var current = privacy(user);
+        boolean adult = "ADULT".equals(current.ageBand());
+        int updated=db.sql("""
+            UPDATE user_privacy SET donation_anonymous=:anonymous,plaza_visible=:visible,
+              interaction_allowed=:interactions,revision=revision+1
+            WHERE user_id=:id AND revision=:revision
+            """).param("anonymous",input.donationAnonymous() || !adult).param("visible",adult && input.plazaVisible())
+            .param("interactions",adult && input.interactionAllowed()).param("id",user.toString())
+            .param("revision",input.revision()).update();
+        if (updated!=1) throw ApiException.conflict("PRIVACY_CHANGED","设置已更新，请刷新后重试");
+        if (!adult || !input.plazaVisible()) leave(user);
+        return privacy(user);
+    }
+
+    public long online() {
+        return db.sql("""
+            SELECT COUNT(*) FROM plaza_presence p JOIN user_privacy up ON up.user_id=p.user_id
+            JOIN app_user u ON u.id=p.user_id
+            WHERE up.plaza_visible AND u.status='ACTIVE' AND p.last_seen>NOW(6)-INTERVAL 90 SECOND
+            """).query(Long.class).single();
+    }
+
+    @Transactional
+    public Map<String,Long> enter(UUID user) {
+        active(user);
+        if (privacy(user).plazaVisible()) {
+            db.sql("""
+                INSERT INTO plaza_presence(user_id,last_seen) VALUES(:id,NOW(6))
+                ON DUPLICATE KEY UPDATE last_seen=NOW(6)
+                """).param("id",user.toString()).update();
+        }
+        return Map.of("online",online());
+    }
+
+    public void leave(UUID user) {
+        db.sql("DELETE FROM plaza_presence WHERE user_id=:id").param("id",user.toString()).update();
+    }
+
+    public List<Post> posts(UUID user,boolean staff) {
+        if (staff) return db.sql(POSTS+" ORDER BY (p.state='SUBMITTED') DESC,p.created_at DESC,p.id LIMIT 100")
+            .query(Post.class).list();
+        if (user!=null) return db.sql(POSTS+" WHERE p.user_id=:id ORDER BY p.created_at DESC,p.id LIMIT 50")
+            .param("id",user.toString()).query(Post.class).list();
+        return db.sql(POSTS+"""
+            JOIN app_user u ON u.id=p.user_id AND u.status='ACTIVE'
+            WHERE p.state='PUBLISHED' AND (p.kind='WISH' OR p.published_at>NOW(6)-INTERVAL 24 HOUR)
+            ORDER BY p.published_at DESC,p.id LIMIT 60
+            """).query(Post.class).list();
+    }
+
+    @Transactional
+    public Map<String,String> post(UUID user,PostInput input) {
+        active(user);
+        if (!privacy(user).interactionAllowed()) throw ApiException.conflict("INTERACTION_OFF","请先开启广场互动权限");
+        if (!("WISH".equals(input.kind()) || "LAMP".equals(input.kind()))) {
+            throw ApiException.invalid("POST_KIND_INVALID","请选择许愿或河灯");
+        }
+        String body=ProjectWorkflow.required(input.body(),300,"内容");
+        String id=UUID.randomUUID().toString();
+        db.sql("INSERT INTO plaza_post(id,user_id,kind,body) VALUES(:id,:user,:kind,:body)")
+            .param("id",id).param("user",user.toString()).param("kind",input.kind()).param("body",body).update();
+        return Map.of("id",id,"state","SUBMITTED");
+    }
+
+    @Transactional
+    public void react(UUID user,UUID post) {
+        active(user);
+        if (!privacy(user).interactionAllowed()) throw ApiException.conflict("INTERACTION_OFF","请先开启广场互动权限");
+        int found=db.sql("""
+            INSERT INTO plaza_reaction(post_id,user_id)
+            SELECT p.id,:user FROM plaza_post p JOIN app_user u ON u.id=p.user_id
+            WHERE p.id=:id AND p.state='PUBLISHED' AND u.status='ACTIVE'
+              AND (p.kind='WISH' OR p.published_at>NOW(6)-INTERVAL 24 HOUR)
+            ON DUPLICATE KEY UPDATE plaza_reaction.user_id=plaza_reaction.user_id
+            """).param("user",user.toString()).param("id",post.toString()).update();
+        if (found==0 && db.sql("SELECT COUNT(*) FROM plaza_reaction WHERE post_id=:id AND user_id=:user")
+            .param("id",post.toString()).param("user",user.toString()).query(Long.class).single()==0) throw ApiException.missing();
+    }
+
+    @Transactional
+    public void moderate(UUID actor,UUID post,ProjectWorkflow.Review input) {
+        boolean hide="HIDE".equals(input.decision());
+        boolean approve=!hide && ProjectWorkflow.approval(input);
+        String state=hide?"HIDDEN":approve?"PUBLISHED":"REJECTED";
+        String expected=hide?"PUBLISHED":"SUBMITTED";
+        int changed=db.sql("""
+            UPDATE plaza_post SET state=:state,published_at=IF(:approve,NOW(6),published_at)
+            WHERE id=:id AND state=:expected
+            """).param("state",state).param("approve",approve).param("id",post.toString()).param("expected",expected).update();
+        if (changed!=1) throw ApiException.conflict("POST_STATE_INVALID","该内容已处理或不可下架");
+        audit.audit(actor,"CONTENT_MODERATED",post.toString(),state);
+    }
+
+    @Transactional
+    public void report(UUID user,ReportInput input) {
+        active(user);
+        if (input.kind()==null || !List.of("REPORT","QUESTION","COMPLAINT").contains(input.kind())) {
+            throw ApiException.invalid("TICKET_KIND_INVALID","请选择举报、咨询或投诉");
+        }
+        String project=input.projectId()==null?null:input.projectId().toString();
+        if (project!=null) db.sql("SELECT id FROM project WHERE id=:id AND published_revision IS NOT NULL")
+            .param("id",project).query(String.class).optional().orElseThrow(ApiException::missing);
+        String post=input.postId()==null?null:input.postId().toString();
+        if (post!=null) db.sql("SELECT id FROM plaza_post WHERE id=:id AND state='PUBLISHED'")
+            .param("id",post).query(String.class).optional().orElseThrow(ApiException::missing);
+        db.sql("""
+            INSERT INTO support_ticket(requester_id,project_id,post_id,case_kind,state,body)
+            VALUES(:user,:project,:post,:kind,'OPEN',:body)
+            """).param("user",user.toString()).param("project",project).param("post",post).param("kind",input.kind())
+            .param("body",ProjectWorkflow.required(input.body(),1000,"工单说明")).update();
+    }
+
+    public List<Report> reports(UUID user) {
+        if (user==null) return db.sql(REPORTS+" ORDER BY (state='OPEN') DESC,created_at DESC,id LIMIT 100").query(Report.class).list();
+        return db.sql(REPORTS+" WHERE requester_id=:id ORDER BY created_at DESC,id LIMIT 50")
+            .param("id",user.toString()).query(Report.class).list();
+    }
+
+    @Transactional
+    public void resolve(UUID actor,UUID id,Resolve input) {
+        if (!("INVESTIGATING".equals(input.state()) || "RESOLVED".equals(input.state()))) {
+            throw ApiException.invalid("TICKET_STATE_INVALID","请选择处理中或已解决");
+        }
+        String resolution="RESOLVED".equals(input.state())?ProjectWorkflow.required(input.resolution(),1000,"处理结果")
+            :ProjectWorkflow.optional(input.resolution(),1000);
+        int changed=db.sql("""
+            UPDATE support_ticket SET state=:state,resolution=:resolution
+            WHERE id=:id AND (state='OPEN' OR (state='INVESTIGATING' AND :state='RESOLVED'))
+            """).param("state",input.state()).param("resolution",resolution).param("id",id.toString()).update();
+        if (changed!=1) throw ApiException.conflict("TICKET_STATE_INVALID","工单已处理或不存在");
+        audit.audit(actor,"SUPPORT_UPDATED",id.toString(),input.state());
+    }
+
+    @Transactional
+    public void requestTicket(UUID user,UUID id) {
+        active(user);
+        db.sql("""
+            SELECT d.id FROM donation d JOIN donation_memory m ON m.donation_id=d.id
+            WHERE d.id=:id AND m.user_id=:user AND d.paid_fen>d.refunded_fen FOR UPDATE OF d
+            """).param("id",id.toString()).param("user",user.toString())
+            .query(String.class).optional().orElseThrow(ApiException::missing);
+        db.sql("INSERT INTO donation_ticket(donation_id) VALUES(:id) ON DUPLICATE KEY UPDATE donation_id=donation_id")
+            .param("id",id.toString()).update();
+    }
+
+    public List<Ticket> tickets(UUID user) {
+        if (user==null) return db.sql(TICKETS+" ORDER BY (t.state='REQUESTED') DESC,t.requested_at DESC LIMIT 100")
+            .query(Ticket.class).list();
+        return db.sql(TICKETS+" WHERE d.user_id=:id ORDER BY t.requested_at DESC LIMIT 50")
+            .param("id",user.toString()).query(Ticket.class).list();
+    }
+
+    @Transactional
+    public void issueTicket(UUID actor,UUID id,boolean issue) {
+        DonationTarget donation=lockDonation(id);
+        if (issue && donation.paidFen()<=donation.refundedFen()) {
+            throw ApiException.conflict("TICKET_AMOUNT_INVALID","捐赠已全额退款");
+        }
+        String state=issue?"ISSUED":"VOID";
+        int changed=db.sql("""
+            UPDATE donation_ticket SET state=:state,issued_at=IF(:issue,NOW(6),issued_at)
+            WHERE donation_id=:id AND (state='REQUESTED' OR (state='ISSUED' AND :issue=FALSE))
+            """).param("state",state).param("issue",issue).param("id",id.toString()).update();
+        if (changed!=1) throw ApiException.conflict("TICKET_STATE_INVALID","票据已处理或不存在");
+        audit.audit(actor,"TICKET_UPDATED",id.toString(),state);
+    }
+
+    @Transactional
+    public void refund(UUID actor,UUID id,UUID key,String amount) {
+        DonationTarget payment=lockDonation(id);
+        channel.refund(UUID.fromString(payment.sourceHandoffId()),key,amount);
+        audit.audit(actor,"REFUND_REQUESTED",id.toString(),"QUEUED");
+    }
+
+    public List<Ledger> ledger() {
+        return db.sql(LEDGER+" ORDER BY d.paid_at DESC,d.id LIMIT 200").query(Ledger.class).list();
+    }
+
+    public Reconciliation reconcile() {
+        return db.sql("""
+            SELECT (SELECT COUNT(*) FROM donation) payments,(SELECT COUNT(*) FROM donation_refund) refunds,
+                   (SELECT COALESCE(SUM(paid_fen-refunded_fen),0) FROM donation) donation_net_fen,
+                   (SELECT COALESCE(SUM(delta_fen),0) FROM finance_entry) ledger_net_fen,
+                   (SELECT COUNT(*) FROM donation d WHERE d.paid_fen-d.refunded_fen<>
+                      (SELECT COALESCE(SUM(e.delta_fen),0) FROM finance_entry e WHERE e.donation_id=d.id)) differences
+            """).query(Reconciliation.class).single();
+    }
+
+    public List<Donor> donors(UUID org,UUID project) {
+        return db.sql("""
+            SELECT CONCAT('捐赠者 · ',UPPER(RIGHT(d.id,6))) reference,d.paid_fen-d.refunded_fen amount_fen,d.paid_at
+            FROM donation d JOIN channel_project c ON c.id=d.channel_project_id JOIN project p ON p.id=c.project_id
+            WHERE p.id=:project AND p.org_id=:org AND d.paid_fen>d.refunded_fen
+            ORDER BY d.paid_at DESC,d.id LIMIT 100
+            """).param("project",project.toString()).param("org",org.toString()).query(Donor.class).list();
+    }
+
+    public List<FeedingHistory> feeding(UUID user) {
+        return db.sql("""
+            SELECT e.id,e.point_delta points,e.occurred_at FROM feeding_event e JOIN pig p ON p.id=e.pig_id
+            WHERE p.user_id=:id ORDER BY e.occurred_at DESC,e.id LIMIT 50
+            """).param("id",user.toString()).query(FeedingHistory.class).list();
+    }
+
+    public List<User> users() {
+        return db.sql("""
+            SELECT u.id,u.nickname,u.age_band,u.status,p.growth_points points,pr.plaza_visible
+            FROM app_user u JOIN pig p ON p.user_id=u.id JOIN user_privacy pr ON pr.user_id=u.id
+            ORDER BY u.created_at DESC,u.id LIMIT 100
+            """).query(User.class).list();
+    }
+
+    @Transactional
+    public void setUserStatus(UUID actor,UUID user,String status) {
+        if (!("ACTIVE".equals(status) || "RESTRICTED".equals(status))) {
+            throw ApiException.invalid("USER_STATE_INVALID","请选择冻结或解除冻结");
+        }
+        int changed=db.sql("UPDATE app_user SET status=:status WHERE id=:id AND status<>'CLOSED'")
+            .param("id",user.toString()).param("status",status).update();
+        if (changed==0) throw ApiException.missing();
+        if ("RESTRICTED".equals(status)) leave(user);
+        audit.audit(actor,"USER_STATUS_UPDATED",user.toString(),status);
+    }
+
+    public List<Audit> auditLogs() {
+        return db.sql("""
+            SELECT id,actor_ref,action_code,target_ref,after_safe->>'$.status' state,recorded_at
+            FROM audit_log ORDER BY recorded_at DESC,id LIMIT 150
+            """).query(Audit.class).list();
+    }
+
+    @Transactional
+    public void setGrowth(UUID actor,GrowthInput input) {
+        Integer points=input.pointsPerFeed();
+        if (points==null || points<1 || points>100) throw ApiException.invalid("POINTS_INVALID","每份饲料须为 1 至 100 点");
+        int version=db.sql("SELECT version FROM growth_rule ORDER BY version DESC LIMIT 1 FOR UPDATE").query(Integer.class).single();
+        db.sql("INSERT INTO growth_rule(version,points_per_feed,effective_at) VALUES(:version,:points,NOW(6))")
+            .param("version",version+1).param("points",points).update();
+        audit.audit(actor,"GROWTH_RULE_UPDATED",Integer.toString(version+1),"ACTIVE");
+    }
+
+    private DonationTarget lockDonation(UUID id) {
+        return db.sql("SELECT source_handoff_id,paid_fen,refunded_fen FROM donation WHERE id=:id FOR UPDATE")
+            .param("id",id.toString()).query(DonationTarget.class).optional().orElseThrow(ApiException::missing);
+    }
+
+    private void active(UUID user) {
+        db.sql("SELECT id FROM app_user WHERE id=:id AND status='ACTIVE' FOR SHARE")
+            .param("id",user.toString()).query(String.class).optional().orElseThrow(ApiException::missing);
+    }
+}

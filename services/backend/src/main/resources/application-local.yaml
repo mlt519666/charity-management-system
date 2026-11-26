@@ -1,0 +1,8 @@
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/demo
+    # Keep future V005+ migrations applicable to a local database seeded at V900.
+    out-of-order: true
+charity:
+  mock:
+    signing-key: ${CHARITY_MOCK_SIGNING_KEY:local-demo-channel-key-v1}

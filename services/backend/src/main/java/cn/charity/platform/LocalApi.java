@@ -1,0 +1,499 @@
+package cn.charity.platform;
+
+import cn.charity.donation.ChannelInbox;
+import cn.charity.donation.DonationService;
+import cn.charity.donation.MockChannel;
+import cn.charity.home.HomeService;
+import cn.charity.identity.LocalSessions;
+import cn.charity.identity.LocalAccounts;
+import cn.charity.project.ProjectQueries;
+import cn.charity.project.ProjectWorkflow;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@Profile("local & !prod")
+public class LocalApi {
+    private final LocalSessions sessions;
+    private final ProjectQueries projects;
+    private final DonationService donations;
+    private final MockChannel channel;
+    private final HomeService home;
+    private final JdbcClient db;
+    private final ProjectWorkflow workflow;
+    private final LocalOperations operations;
+    private final LocalAccounts accounts;
+
+    public LocalApi(LocalSessions sessions, ProjectQueries projects, DonationService donations,
+                    MockChannel channel, HomeService home, JdbcClient db, ProjectWorkflow workflow,
+                    LocalOperations operations, LocalAccounts accounts) {
+        this.sessions = sessions;
+        this.projects = projects;
+        this.donations = donations;
+        this.channel = channel;
+        this.home = home;
+        this.db = db;
+        this.workflow = workflow;
+        this.operations = operations;
+        this.accounts = accounts;
+    }
+
+    public record SessionInput(String role) {}
+    public record HandoffInput(UUID consentId) {}
+    public record AmountInput(String amountFen) {}
+    public record StatusInput(String status) {}
+
+    @GetMapping("/api/v1/health")
+    Map<String,String> health() {
+        db.sql("SELECT 1").query(Integer.class).single();
+        return Map.of("status","UP","mode","LOCAL_DEMO");
+    }
+
+    @PostMapping("/api/v1/demo/session")
+    Map<String,String> enter(@RequestBody SessionInput input, HttpServletRequest request) {
+        return sessions.enter(input.role(),request);
+    }
+
+    @PostMapping("/api/v1/auth/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void logout(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session != null) session.invalidate();
+    }
+
+    @PostMapping("/api/v1/auth/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String,UUID> register(@RequestBody LocalAccounts.Registration input,HttpServletRequest request) {
+        UUID user=accounts.register(input);
+        sessions.user(request,user);
+        return Map.of("userId",user);
+    }
+
+    @PostMapping("/api/v1/auth/login")
+    Map<String,UUID> login(@RequestBody LocalAccounts.Credentials input,HttpServletRequest request) {
+        UUID user=accounts.login(input);
+        sessions.user(request,user);
+        return Map.of("userId",user);
+    }
+
+    @PostMapping("/api/v1/me/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void logoutUser(HttpServletRequest request) {
+        var session=request.getSession(false);
+        if (session!=null) session.removeAttribute("demo-user");
+    }
+
+    @GetMapping("/api/v1/projects")
+    List<ProjectQueries.Project> projects() { return projects.publicProjects(); }
+
+    @GetMapping("/api/v1/projects/{id}")
+    ProjectQueries.ProjectDetails project(@PathVariable UUID id) { return projects.publicProject(id); }
+
+    @PostMapping("/api/v1/me/consents")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String,UUID> consent(HttpServletRequest request) {
+        return Map.of("consentId",donations.grantDemoConsent(sessions.require(request,"user")));
+    }
+
+    @PostMapping("/api/v1/projects/{id}/channel-handoffs")
+    @ResponseStatus(HttpStatus.CREATED)
+    DonationService.HandoffView handoff(@PathVariable UUID id, @RequestHeader("Idempotency-Key") UUID key,
+                                     @RequestBody HandoffInput input, HttpServletRequest request) {
+        if (input.consentId() == null) throw ApiException.invalid("CONSENT_REQUIRED","请选择同步本次模拟捐赠");
+        return donations.handoff(sessions.require(request,"user"),id,key,input.consentId());
+    }
+
+    @GetMapping("/api/v1/me/handoffs/{id}")
+    DonationService.Result result(@PathVariable UUID id, HttpServletRequest request) {
+        return donations.result(sessions.require(request,"user"),id);
+    }
+
+    @GetMapping("/api/v1/me/donations/{id}")
+    DonationService.Receipt receipt(@PathVariable UUID id, HttpServletRequest request) {
+        return donations.receipt(sessions.require(request,"user"),id);
+    }
+
+    @GetMapping("/api/v1/me/timeline")
+    List<DonationService.Receipt> timeline(HttpServletRequest request) {
+        return donations.timeline(sessions.require(request,"user"));
+    }
+
+    @GetMapping("/api/v1/me/pig")
+    HomeService.Pig pig(HttpServletRequest request) { return home.pig(sessions.require(request,"user")); }
+
+    @PostMapping("/api/v1/me/pig/feed")
+    HomeService.Feeding feed(@RequestHeader("Idempotency-Key") UUID key, HttpServletRequest request) {
+        return home.feed(sessions.require(request,"user"),key);
+    }
+
+    @PostMapping("/api/v1/plaza/free-heart")
+    Map<String,Object> heart(HttpServletRequest request) { return home.grant(sessions.require(request,"user")); }
+
+    @PostMapping("/api/v1/demo/channel/handoffs/{id}/payment")
+    ResponseEntity<ChannelInbox.Accepted> mockPayment(@PathVariable UUID id, @RequestBody AmountInput input,
+                                                       HttpServletRequest request) {
+        var handoff = donations.ownedHandoff(sessions.require(request,"user"),id);
+        if (OffsetDateTime.now().isAfter(handoff.expiresAt()) && donations.result(
+            sessions.require(request,"user"),id).donation() == null) {
+            throw ApiException.conflict("HANDOFF_EXPIRED","跳转已过期，请回到项目重试");
+        }
+        return accepted(channel.payment(id,input.amountFen()));
+    }
+
+    @PostMapping("/api/v1/demo/channel/handoffs/{id}/refunds")
+    ResponseEntity<ChannelInbox.Accepted> mockRefund(@PathVariable UUID id,
+        @RequestHeader("Idempotency-Key") UUID key,@RequestBody AmountInput input,HttpServletRequest request) {
+        donations.ownedHandoff(sessions.require(request,"user"),id);
+        return accepted(channel.refund(id,key,input.amountFen()));
+    }
+
+    @PostMapping(value="/integrations/v1/mock/events", consumes="application/json")
+    ResponseEntity<ChannelInbox.Accepted> callback(@RequestBody byte[] body,
+        @RequestHeader("X-Mock-Timestamp") String timestamp, @RequestHeader("X-Mock-Signature") String signature) {
+        return accepted(channel.receive(body,timestamp,signature));
+    }
+
+    private ResponseEntity<ChannelInbox.Accepted> accepted(ChannelInbox.Accepted accepted) {
+        return ResponseEntity.status("CONFLICT".equals(accepted.disposition()) ? 409 : 202).body(accepted);
+    }
+
+    @GetMapping("/api/v1/org/projects")
+    List<ProjectQueries.OrgProject> orgProjects(HttpServletRequest request) {
+        return projects.organizationProjects(sessions.require(request,"org"),LocalSessions.ORG_ID);
+    }
+
+    @GetMapping("/api/v1/org/projects/{id}/dashboard")
+    ProjectQueries.OrgProject dashboard(@PathVariable UUID id,HttpServletRequest request) {
+        return projects.organizationProject(sessions.require(request,"org"),LocalSessions.ORG_ID,id);
+    }
+
+    @GetMapping("/api/v1/org/qualifications")
+    List<ProjectWorkflow.Qualification> orgQualifications(HttpServletRequest request) {
+        sessions.require(request,"org");
+        return workflow.qualifications(LocalSessions.ORG_ID);
+    }
+
+    @PostMapping("/api/v1/org/qualifications")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void submitQualification(@RequestBody ProjectWorkflow.QualificationInput input,HttpServletRequest request) {
+        workflow.submitQualification(sessions.require(request,"org"),LocalSessions.ORG_ID,input);
+    }
+
+    @PostMapping("/api/v1/org/projects")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String,String> createProject(@RequestBody ProjectWorkflow.Draft input,HttpServletRequest request) {
+        return workflow.save(sessions.require(request,"org"),LocalSessions.ORG_ID,null,input);
+    }
+
+    @GetMapping("/api/v1/org/projects/{id}/draft")
+    ProjectWorkflow.Draft draft(@PathVariable UUID id,HttpServletRequest request) {
+        return workflow.draft(sessions.require(request,"org"),LocalSessions.ORG_ID,id);
+    }
+
+    @PostMapping("/api/v1/org/projects/{id}/draft")
+    Map<String,String> saveDraft(@PathVariable UUID id,@RequestBody ProjectWorkflow.Draft input,HttpServletRequest request) {
+        return workflow.save(sessions.require(request,"org"),LocalSessions.ORG_ID,id,input);
+    }
+
+    @PostMapping("/api/v1/org/projects/{id}/submit")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void submitProject(@PathVariable UUID id,HttpServletRequest request) {
+        workflow.submit(sessions.require(request,"org"),LocalSessions.ORG_ID,id);
+    }
+
+    @GetMapping("/api/v1/org/project-updates")
+    List<ProjectWorkflow.Update> orgProjectUpdates(HttpServletRequest request) {
+        sessions.require(request,"org");
+        return workflow.updates(LocalSessions.ORG_ID);
+    }
+
+    @PostMapping("/api/v1/org/projects/{id}/updates")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void submitUpdate(@PathVariable UUID id,@RequestBody ProjectWorkflow.UpdateInput input,HttpServletRequest request) {
+        workflow.submitUpdate(sessions.require(request,"org"),LocalSessions.ORG_ID,id,input);
+    }
+
+    @GetMapping("/api/v1/admin/qualifications")
+    List<ProjectWorkflow.Qualification> qualifications(HttpServletRequest request) {
+        sessions.requireCapability(request,"PROJECT");
+        return workflow.qualifications(null);
+    }
+
+    @PostMapping("/api/v1/admin/qualifications/{id}/review")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void reviewQualification(@PathVariable UUID id,@RequestBody ProjectWorkflow.Review input,HttpServletRequest request) {
+        workflow.reviewQualification(sessions.requireCapability(request,"PROJECT_WRITE"),id,input);
+    }
+
+    @GetMapping("/api/v1/admin/project-reviews")
+    List<ProjectWorkflow.QueueItem> projectReviews(HttpServletRequest request) {
+        sessions.requireCapability(request,"PROJECT");
+        return workflow.queue();
+    }
+
+    @PostMapping("/api/v1/admin/projects/{id}/review")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void reviewProject(@PathVariable UUID id,@RequestBody ProjectWorkflow.Review input,HttpServletRequest request) {
+        workflow.review(sessions.requireCapability(request,"PROJECT_WRITE"),id,input);
+    }
+
+    @PostMapping("/api/v1/admin/projects/{id}/publish")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void publishProject(@PathVariable UUID id,HttpServletRequest request) {
+        workflow.publish(sessions.requireCapability(request,"PROJECT_WRITE"),id);
+    }
+
+    @PostMapping("/api/v1/admin/projects/{id}/pause")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void pauseProject(@PathVariable UUID id,HttpServletRequest request) {
+        workflow.pause(sessions.requireCapability(request,"PROJECT_WRITE"),id);
+    }
+
+    @PostMapping("/api/v1/admin/projects/{id}/resume")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void resumeProject(@PathVariable UUID id,HttpServletRequest request) {
+        workflow.resume(sessions.requireCapability(request,"PROJECT_WRITE"),id);
+    }
+
+    @GetMapping("/api/v1/admin/project-updates")
+    List<ProjectWorkflow.Update> updates(HttpServletRequest request) {
+        sessions.requireCapability(request,"PROJECT");
+        return workflow.updates(null);
+    }
+
+    @PostMapping("/api/v1/admin/project-updates/{id}/review")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void reviewUpdate(@PathVariable UUID id,@RequestBody ProjectWorkflow.Review input,HttpServletRequest request) {
+        workflow.reviewUpdate(sessions.requireCapability(request,"PROJECT_WRITE"),id,input);
+    }
+
+    @GetMapping("/api/v1/me/privacy")
+    LocalOperations.Privacy privacy(HttpServletRequest request) {
+        return operations.privacy(sessions.require(request,"user"));
+    }
+
+    @PutMapping("/api/v1/me/privacy")
+    LocalOperations.Privacy setPrivacy(@RequestBody LocalOperations.PrivacyInput input,HttpServletRequest request) {
+        return operations.setPrivacy(sessions.require(request,"user"),input);
+    }
+
+    @GetMapping("/api/v1/me/pig/feeding")
+    List<LocalOperations.FeedingHistory> feedHistory(HttpServletRequest request) {
+        return operations.feeding(sessions.require(request,"user"));
+    }
+
+    @GetMapping("/api/v1/growth-rules")
+    HomeService.Rule rules() { return home.currentRule(); }
+
+    @GetMapping("/api/v1/plaza")
+    Map<String,Object> plaza() {
+        return Map.of("online",operations.online(),"posts",operations.posts(null,false));
+    }
+
+    @PostMapping("/api/v1/plaza/enter")
+    Map<String,Long> enterPlaza(HttpServletRequest request) {
+        return operations.enter(sessions.require(request,"user"));
+    }
+
+    @PostMapping("/api/v1/plaza/leave")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void leavePlaza(HttpServletRequest request) { operations.leave(sessions.require(request,"user")); }
+
+    @PostMapping("/api/v1/plaza/posts")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String,String> createPost(@RequestBody LocalOperations.PostInput input,HttpServletRequest request) {
+        return operations.post(sessions.require(request,"user"),input);
+    }
+
+    @GetMapping("/api/v1/me/posts")
+    List<LocalOperations.Post> myPosts(HttpServletRequest request) {
+        return operations.posts(sessions.require(request,"user"),false);
+    }
+
+    @PostMapping("/api/v1/plaza/posts/{id}/react")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void react(@PathVariable UUID id,HttpServletRequest request) {
+        operations.react(sessions.require(request,"user"),id);
+    }
+
+    @GetMapping("/api/v1/me/support")
+    List<LocalOperations.Report> mySupport(HttpServletRequest request) {
+        return operations.reports(sessions.require(request,"user"));
+    }
+
+    @PostMapping("/api/v1/me/support")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void report(@RequestBody LocalOperations.ReportInput input,HttpServletRequest request) {
+        operations.report(sessions.require(request,"user"),input);
+    }
+
+    @GetMapping("/api/v1/me/tickets")
+    List<LocalOperations.Ticket> myTickets(HttpServletRequest request) {
+        return operations.tickets(sessions.require(request,"user"));
+    }
+
+    @PostMapping("/api/v1/me/donations/{id}/ticket")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void requestTicket(@PathVariable UUID id,HttpServletRequest request) {
+        operations.requestTicket(sessions.require(request,"user"),id);
+    }
+
+    @GetMapping("/api/v1/org/projects/{id}/donors")
+    List<LocalOperations.Donor> donors(@PathVariable UUID id,HttpServletRequest request) {
+        projects.organizationProject(sessions.require(request,"org"),LocalSessions.ORG_ID,id);
+        return operations.donors(LocalSessions.ORG_ID,id);
+    }
+
+    @GetMapping("/api/v1/admin/content")
+    List<LocalOperations.Post> content(HttpServletRequest request) {
+        sessions.requireCapability(request,"COMMUNITY");
+        return operations.posts(null,true);
+    }
+
+    @PostMapping("/api/v1/admin/content/{id}/review")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void moderate(@PathVariable UUID id,@RequestBody ProjectWorkflow.Review input,HttpServletRequest request) {
+        operations.moderate(sessions.requireCapability(request,"COMMUNITY"),id,input);
+    }
+
+    @GetMapping("/api/v1/admin/support")
+    List<LocalOperations.Report> support(HttpServletRequest request) {
+        sessions.requireCapability(request,"COMMUNITY");
+        return operations.reports(null);
+    }
+
+    @PostMapping("/api/v1/admin/support/{id}/resolve")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void resolve(@PathVariable UUID id,@RequestBody LocalOperations.Resolve input,HttpServletRequest request) {
+        operations.resolve(sessions.requireCapability(request,"COMMUNITY"),id,input);
+    }
+
+    @GetMapping("/api/v1/admin/ledger")
+    List<LocalOperations.Ledger> ledger(HttpServletRequest request) {
+        sessions.requireCapability(request,"FINANCE");
+        return operations.ledger();
+    }
+
+    @GetMapping("/api/v1/admin/reconciliation")
+    LocalOperations.Reconciliation reconcile(HttpServletRequest request) {
+        sessions.requireCapability(request,"FINANCE");
+        return operations.reconcile();
+    }
+
+    @PostMapping("/api/v1/admin/donations/{id}/refund")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void financeRefund(@PathVariable UUID id,@RequestHeader("Idempotency-Key") UUID key,
+                       @RequestBody AmountInput input,HttpServletRequest request) {
+        operations.refund(sessions.requireCapability(request,"FINANCE_WRITE"),id,key,input.amountFen());
+    }
+
+    @GetMapping("/api/v1/admin/tickets")
+    List<LocalOperations.Ticket> tickets(HttpServletRequest request) {
+        sessions.requireCapability(request,"FINANCE");
+        return operations.tickets(null);
+    }
+
+    @PostMapping("/api/v1/admin/tickets/{id}/state")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void issue(@PathVariable UUID id,@RequestBody StatusInput input,HttpServletRequest request) {
+        UUID actor=sessions.requireCapability(request,"FINANCE_WRITE");
+        if (!("ISSUED".equals(input.status()) || "VOID".equals(input.status()))) {
+            throw ApiException.invalid("TICKET_STATE_INVALID","请选择开具或作废");
+        }
+        operations.issueTicket(actor,id,"ISSUED".equals(input.status()));
+    }
+
+    @GetMapping("/api/v1/admin/users")
+    List<LocalOperations.User> users(HttpServletRequest request) {
+        sessions.requireCapability(request,"SETTINGS");
+        return operations.users();
+    }
+
+    @PostMapping("/api/v1/admin/users/{id}/state")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void userStatus(@PathVariable UUID id,@RequestBody StatusInput input,HttpServletRequest request) {
+        operations.setUserStatus(sessions.requireCapability(request,"SETTINGS"),id,input.status());
+    }
+
+    @PostMapping("/api/v1/admin/growth-rules")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void setGrowth(@RequestBody LocalOperations.GrowthInput input,HttpServletRequest request) {
+        operations.setGrowth(sessions.requireCapability(request,"SETTINGS"),input);
+    }
+
+    @GetMapping("/api/v1/admin/audit")
+    List<LocalOperations.Audit> audit(HttpServletRequest request) {
+        sessions.requireCapability(request,"AUDIT");
+        return operations.auditLogs();
+    }
+
+    @GetMapping("/api/v1/admin/reports/export")
+    ResponseEntity<String> export(HttpServletRequest request) {
+        UUID actor=sessions.requireCapability(request,"EXPORT");
+        StringBuilder csv=new StringBuilder("\uFEFF交易编号,项目,支付金额(分),退款金额(分),净额(分),支付时间\r\n");
+        for (var row:operations.ledger()) {
+            csv.append(csvField(row.transactionRef())).append(',').append(csvField(row.title())).append(',')
+                .append(row.paidFen()).append(',').append(row.refundedFen()).append(',')
+                .append(row.netFen()).append(',').append(row.paidAt()).append("\r\n");
+        }
+        workflow.audit(actor,"DONATION_REPORT_EXPORTED","ledger","EXPORTED");
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+            .header("Content-Disposition","attachment; filename=charity-ledger.csv").body(csv.toString());
+    }
+
+    private String csvField(String value) {
+        String text=value.stripLeading();
+        if (!text.isEmpty() && "=+-@".indexOf(text.charAt(0))>=0) value="'"+value;
+        return "\"" + value.replace("\"","\"\"") + "\"";
+    }
+
+    @GetMapping("/api/v1/admin/access")
+    LocalSessions.Access access(HttpServletRequest request) { return sessions.access(request); }
+
+    @GetMapping("/api/v1/admin/staff")
+    List<LocalSessions.Staff> staff(HttpServletRequest request) {
+        sessions.requireCapability(request,"ACCESS");
+        return sessions.staff();
+    }
+
+    @PostMapping("/api/v1/admin/staff/{id}/role")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void role(@PathVariable UUID id,@RequestBody SessionInput input,HttpServletRequest request) {
+        sessions.changeRole(sessions.requireCapability(request,"ACCESS"),id,input.role());
+    }
+
+    public record Counts(long projects, long donations, long refunds, long pending, long conflicts, String netFen) {}
+    public record Activity(UUID id, String eventRef, String status, OffsetDateTime receivedAt) {}
+
+    @GetMapping("/api/v1/admin/dashboard")
+    Counts admin(HttpServletRequest request) {
+        sessions.requireCapability(request,"OVERVIEW");
+        return db.sql("""
+            SELECT (SELECT count(*) FROM project) projects,
+                   (SELECT count(*) FROM donation) donations,
+                   (SELECT count(*) FROM donation_refund) refunds,
+                   (SELECT count(*) FROM outbox_job WHERE status IN ('PENDING','RETRY')) pending,
+                   ((SELECT count(*) FROM channel_event WHERE status IN ('FAILED','CONFLICT'))
+                     +(SELECT count(*) FROM channel_event_conflict)) conflicts,
+                   (SELECT COALESCE(sum(delta_fen),0) FROM finance_entry) net_fen
+            """).query(Counts.class).single();
+    }
+
+    @GetMapping("/api/v1/admin/channel-events")
+    List<Activity> events(HttpServletRequest request) {
+        sessions.requireCapability(request,"OVERVIEW");
+        return db.sql("""
+            SELECT id,event_ref,status,received_at FROM channel_event
+            ORDER BY received_at DESC,id DESC LIMIT 30
+            """).query(Activity.class).list();
+    }
+}

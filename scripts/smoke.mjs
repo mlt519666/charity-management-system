@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict'
+import { createHmac, randomUUID } from 'node:crypto'
+
+const base = process.env.CHARITY_API_URL ?? 'http://127.0.0.1:8080'
+const prefix = '/api/v1'
+const signingKey = process.env.CHARITY_MOCK_SIGNING_KEY ?? 'local-demo-channel-key-v1'
+
+if (process.env.CHARITY_CHECK_PAGES === '1') {
+  for (const [path,title] of [['/','青禾公益'],['/channel','青禾公益'],['/org/','组织工作台'],['/admin/','平台工作台']]) {
+    const response = await fetch(base + path)
+    assert.equal(response.status,200,path)
+    const html = await response.text()
+    assert.ok(html.includes(title),path + ' title')
+    const script = html.match(/<script\b[^>]*\bsrc="([^"]+)"/)?.[1]
+    assert.ok(script,path + ' JavaScript entry')
+    const asset = await fetch(new URL(script,response.url))
+    assert.equal(asset.status,200,path + ' JavaScript entry status')
+    assert.match(asset.headers.get('content-type') ?? '',/javascript/)
+  }
+}
+
+function client() {
+  let cookie = ''
+  return async function request(path, expected, options = {}) {
+    const headers = new Headers(options.headers)
+    if (cookie) headers.set('Cookie', cookie)
+    const body = options.raw ?? (options.body === undefined ? undefined : JSON.stringify(options.body))
+    if (body !== undefined) headers.set('Content-Type', 'application/json')
+    const response = await fetch(base + path, { method: options.method ?? 'GET', headers, body })
+    const session = response.headers.get('set-cookie')
+    if (session) cookie = session.split(';', 1)[0]
+    const contentType = response.headers.get('content-type') ?? ''
+    const payload = contentType.includes('json') ? await response.json() : await response.text()
+    assert.equal(response.status, expected, path + ' ' + JSON.stringify(payload))
+    return payload
+  }
+}
+
+async function eventually(read, matches) {
+  for (let i = 0; i < 45; i += 1) {
+    const value = await read()
+    if (matches(value)) return value
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+  assert.fail('Worker did not apply the expected event in time.')
+}
+
+const guest = client()
+const user = client()
+const other = client()
+const org = client()
+const admin = client()
+const reviewer = client()
+const finance = client()
+const auditor = client()
+const post = (request, path, status, body, key) => request(prefix + path, status, {
+  method: 'POST', body, headers: key ? { 'Idempotency-Key': key } : undefined,
+})
+const login = (request, role) => post(request, '/demo/session', 200, { role })
+
+assert.equal((await guest(prefix + '/health', 200)).status, 'UP')
+await guest(prefix + '/me/timeline', 401)
+await login(user, 'user')
+await login(other, 'other-user')
+await login(org, 'org')
+await login(admin, 'admin')
+await login(reviewer, 'reviewer')
+await login(finance, 'finance')
+await login(auditor, 'auditor')
+assert.equal((await auditor(prefix + '/admin/access', 200)).role, 'AUDITOR')
+await finance(prefix + '/admin/project-reviews', 403)
+await reviewer(prefix + '/admin/ledger', 403)
+await auditor(prefix + '/admin/reports/export', 403)
+await user(prefix + '/admin/dashboard', 403)
+const project = (await user(prefix + '/projects', 200)).find(row => row.donationOpen)
+assert.ok(project)
+const outside = '30000000-0000-4000-8000-000000000002'
+const disclosure = await guest(prefix + '/projects/' + project.id, 200)
+assert.equal(disclosure.title, project.title)
+assert.equal(disclosure.filingNo, 'DEMO-001')
+assert.ok(Date.parse(disclosure.startsAt) < Date.parse(disclosure.endsAt))
+assert.ok(Number.isFinite(Date.parse(disclosure.publishedAt)))
+assert.ok(disclosure.beneficiary && disclosure.budgetSummary && disclosure.progressSummary)
+await guest(prefix + '/projects/' + outside, 404)
+await org(prefix + '/org/projects/' + outside + '/dashboard', 404)
+assert.ok((await org(prefix + '/org/projects', 200)).every(row => row.id !== outside))
+const baseline = await admin(prefix + '/admin/dashboard', 200)
+const beforePig = await user(prefix + '/me/pig', 200)
+const { consentId } = await post(user, '/me/consents', 201)
+const handoffPath = '/projects/' + project.id + '/channel-handoffs'
+const handoffKey = randomUUID()
+const { handoffId } = await post(user, handoffPath, 201, { consentId }, handoffKey)
+assert.equal((await post(user, handoffPath, 201, { consentId }, handoffKey)).handoffId, handoffId)
+await post(user, handoffPath, 409, { consentId: randomUUID() }, handoffKey)
+const read = () => user(prefix + '/me/handoffs/' + handoffId, 200)
+assert.equal((await read()).status, 'PENDING')
+await other(prefix + '/me/handoffs/' + handoffId, 404)
+
+const event = {
+  eventRef: 'pay-' + handoffId, kind: 'PAY', handoffId, currency: 'CNY', amountFen: '5000',
+}
+const send = (payload, status, valid = true) => {
+  const raw = JSON.stringify(payload)
+  const timestamp = Math.floor(Date.now() / 1000).toString()
+  const signature = valid ? createHmac('sha256', signingKey).update(timestamp + '.').update(raw).digest('hex') : '0'.repeat(64)
+  return guest('/integrations/v1/mock/events', status, {
+    method: 'POST', raw, headers: { 'X-Mock-Timestamp': timestamp, 'X-Mock-Signature': signature },
+  })
+}
+await send(event, 401, false)
+assert.equal((await send(event, 202)).disposition, 'ACCEPTED')
+assert.equal((await send(event, 202)).disposition, 'DUPLICATE')
+const confirmed = await eventually(read, value => value.status === 'CONFIRMED')
+assert.equal(confirmed.donation.netFen, '5000')
+await other(prefix + '/me/donations/' + confirmed.donation.id, 404)
+assert.equal((await user(prefix + '/me/timeline', 200)).filter(row => row.id === confirmed.donation.id).length, 1)
+assert.equal((await send({ ...event, amountFen: '5100' }, 409)).disposition, 'CONFLICT')
+const orgProject = await org(prefix + '/org/projects/' + project.id + '/dashboard', 200)
+assert.equal(BigInt(orgProject.netFen) - BigInt(project.netFen), 5000n)
+assert.ok(orgProject.donors >= 1)
+const donors = await org(prefix + '/org/projects/' + project.id + '/donors', 200)
+assert.ok(donors.some(row => row.amountFen === '5000' && row.reference.startsWith('捐赠者')))
+await org(prefix + '/org/projects/' + outside + '/donors', 404)
+await post(other, '/me/donations/' + confirmed.donation.id + '/ticket', 404)
+await post(user, '/me/donations/' + confirmed.donation.id + '/ticket', 204)
+await post(finance, '/admin/tickets/' + confirmed.donation.id + '/state', 204, { status:'ISSUED' })
+assert.equal((await user(prefix + '/me/tickets',200)).find(row => row.id === confirmed.donation.id).state,'ISSUED')
+
+const refundPath = '/demo/channel/handoffs/' + handoffId + '/refunds'
+const refundKey = randomUUID()
+assert.equal((await post(user, refundPath, 202, { amountFen: '2000' }, refundKey)).disposition, 'ACCEPTED')
+assert.equal((await post(user, refundPath, 202, { amountFen: '2000' }, refundKey)).disposition, 'DUPLICATE')
+const partial = await eventually(read, value => value.status === 'PARTIALLY_REFUNDED')
+assert.equal(partial.donation.netFen, '3000')
+assert.equal((await user(prefix + '/me/tickets',200)).find(row => row.id === confirmed.donation.id).state,'VOID')
+await post(user, refundPath, 202, { amountFen: '3001' }, randomUUID())
+await eventually(() => admin(prefix + '/admin/dashboard', 200), value => value.conflicts >= baseline.conflicts + 2)
+assert.equal((await read()).donation.netFen, '3000')
+await post(finance, '/admin/donations/' + confirmed.donation.id + '/refund', 202, { amountFen:'3000' }, randomUUID())
+const complete = await eventually(read, value => value.status === 'REFUNDED')
+assert.equal(complete.donation.netFen, '0')
+const after = await admin(prefix + '/admin/dashboard', 200)
+assert.equal(after.donations - baseline.donations, 1)
+assert.equal(after.refunds - baseline.refunds, 2)
+assert.equal(after.netFen, baseline.netFen)
+assert.deepEqual(await user(prefix + '/me/pig', 200), beforePig)
+const balances = await finance(prefix + '/admin/reconciliation',200)
+assert.equal(balances.ledgerNetFen,balances.donationNetFen)
+assert.equal(balances.differences,0)
+assert.ok((await finance(prefix + '/admin/reports/export',200)).includes('交易编号'))
+
+const heart = await post(other, '/plaza/free-heart', 200)
+assert.equal((await post(other, '/plaza/free-heart', 200)).awarded, false)
+if (heart.pig.balance > 0) {
+  const key = randomUUID()
+  const fed = await post(other, '/me/pig/feed', 200, undefined, key)
+  assert.equal(fed.points - heart.pig.points, (await guest(prefix + '/growth-rules',200)).pointsPerFeed)
+  assert.equal(fed.balance, heart.pig.balance - 1)
+  assert.deepEqual(await post(other, '/me/pig/feed', 200, undefined, key), fed)
+}
+
+const marker = randomUUID().slice(0,8)
+const qualificationInput = { evidenceRef:'QA-'+marker,validTo:new Date(Date.now()+86400_000*30).toISOString().slice(0,10) }
+await post(org, '/org/qualifications', 204, qualificationInput)
+const qualification = (await reviewer(prefix + '/admin/qualifications',200)).find(row => row.evidenceRef === qualificationInput.evidenceRef)
+assert.ok(qualification)
+await post(reviewer, '/admin/qualifications/' + qualification.id + '/review', 204, {decision:'APPROVE',note:''})
+assert.equal((await org(prefix + '/org/qualifications',200))[0].status,'VERIFIED')
+
+const draft = {
+  title:'回归项目 '+marker, summary:'验证送审到结项', beneficiary:'社区居民', budget:'图书及活动物料',
+  targetFen:'100000', filingNo:'QA-'+marker, startsAt:new Date(Date.now()-60000).toISOString(),
+  endsAt:new Date(Date.now()+3600_000).toISOString(), unitFen:'2500', totalUnits:40,
+}
+const {id:draftId}=await post(org,'/org/projects',201,draft)
+assert.equal((await org(prefix+'/org/projects/'+draftId+'/draft',200)).title,draft.title)
+await guest(prefix+'/projects/'+draftId,404)
+await post(org,'/org/projects/'+draftId+'/submit',204)
+await post(auditor,'/admin/projects/'+draftId+'/review',403,{decision:'APPROVE'})
+await post(reviewer,'/admin/projects/'+draftId+'/review',204,{decision:'REJECT',note:'补充预算'})
+assert.equal((await org(prefix+'/org/projects',200)).find(row=>row.id===draftId).reviewNote,'补充预算')
+await post(org,'/org/projects/'+draftId+'/draft',200,{...draft,budget:'图书预算增加说明'})
+await post(org,'/org/projects/'+draftId+'/submit',204)
+await post(reviewer,'/admin/projects/'+draftId+'/review',204,{decision:'APPROVE'})
+await guest(prefix+'/projects/'+draftId,404)
+await post(reviewer,'/admin/projects/'+draftId+'/publish',409)
+await post(admin,'/admin/projects/'+draftId+'/publish',204)
+const visibleUnitProject = () => guest(prefix+'/projects/'+draftId,200)
+assert.equal((await visibleUnitProject()).remainingUnits,40)
+await post(admin,'/admin/projects/'+draftId+'/pause',204)
+assert.equal((await visibleUnitProject()).donationOpen,false)
+await post(admin,'/admin/projects/'+draftId+'/resume',204)
+assert.equal((await visibleUnitProject()).donationOpen,true)
+
+async function unitHandoff(person) {
+  const consent=await post(person,'/me/consents',201)
+  const handoff=await post(person,'/projects/'+draftId+'/channel-handoffs',201,consent,randomUUID())
+  return handoff.handoffId
+}
+const unitFirst=await unitHandoff(user)
+const unitSecond=await unitHandoff(other)
+const processUnit=(person,id) => person(prefix+'/me/handoffs/'+id,200)
+await post(user,'/demo/channel/handoffs/'+unitFirst+'/payment',202,{amountFen:'100000'})
+await eventually(() => processUnit(user,unitFirst), data=>data.status==='CONFIRMED')
+assert.equal((await visibleUnitProject()).status,'SOLD_OUT')
+assert.equal((await visibleUnitProject()).remainingUnits,0)
+await post(other,'/demo/channel/handoffs/'+unitSecond+'/payment',202,{amountFen:'2500'})
+await eventually(() => processUnit(other,unitSecond), data=>data.status==='FAILED')
+await post(user,'/demo/channel/handoffs/'+unitFirst+'/refunds',202,{amountFen:'2500'},randomUUID())
+await eventually(visibleUnitProject, data=>data.remainingUnits===1)
+assert.equal((await visibleUnitProject()).donationOpen,true)
+await post(user,'/demo/channel/handoffs/'+unitFirst+'/refunds',202,{amountFen:'97500'},randomUUID())
+await eventually(visibleUnitProject, data=>data.remainingUnits===40)
+
+await post(org,'/org/projects/'+draftId+'/updates',204,{kind:'PROGRESS',body:'已采购图书'})
+const pendingUpdate = (await reviewer(prefix+'/admin/project-updates',200)).find(row=>row.projectId===draftId)
+await post(reviewer,'/admin/project-updates/'+pendingUpdate.id+'/review',204,{decision:'APPROVE'})
+assert.equal((await guest(prefix+'/projects/'+draftId,200)).progressSummary,'已采购图书')
+await post(org,'/org/projects/'+draftId+'/updates',204,{kind:'CLOSE',body:'完整结项公示'})
+const closing = (await reviewer(prefix+'/admin/project-updates',200)).find(row=>row.projectId===draftId && row.kind==='CLOSE')
+await post(admin,'/admin/project-updates/'+closing.id+'/review',204,{decision:'APPROVE'})
+const closed=await guest(prefix+'/projects/'+draftId,200)
+assert.equal(closed.status,'CLOSED')
+assert.equal(closed.donationOpen,false)
+
+const own = await user(prefix+'/me/privacy',200)
+const settings = { donationAnonymous:true,plazaVisible:true,interactionAllowed:true,revision:own.revision }
+const updated=await user(prefix+'/me/privacy',200,{method:'PUT',body:settings})
+assert.equal(updated.revision,own.revision+1)
+await user(prefix+'/me/privacy',409,{method:'PUT',body:settings})
+await post(user,'/plaza/enter',200)
+assert.ok((await guest(prefix+'/plaza',200)).online>=1)
+const {id:postId}=await post(user,'/plaza/posts',201,{kind:'WISH',body:'公益愿望 '+marker})
+assert.ok((await guest(prefix+'/plaza',200)).posts.every(row=>row.id!==postId))
+await post(reviewer,'/admin/content/'+postId+'/review',204,{decision:'APPROVE'})
+await post(user,'/plaza/posts/'+postId+'/react',204)
+await post(user,'/plaza/posts/'+postId+'/react',204)
+assert.equal((await guest(prefix+'/plaza',200)).posts.find(row=>row.id===postId).reactions,1)
+await post(user,'/me/support',204,{kind:'REPORT',body:'审核测试 '+marker,postId})
+const report=(await reviewer(prefix+'/admin/support',200)).find(row=>row.body==='审核测试 '+marker)
+await post(reviewer,'/admin/support/'+report.id+'/resolve',204,{state:'RESOLVED',resolution:'已复核'})
+assert.equal((await user(prefix+'/me/support',200)).find(row=>row.id===report.id).resolution,'已复核')
+await post(reviewer,'/admin/content/'+postId+'/review',204,{decision:'HIDE'})
+await post(user,'/plaza/leave',204)
+await user(prefix+'/me/privacy',200,{method:'PUT',body:{...own,revision:updated.revision}})
+
+const newUser = client()
+const credentials = {account:'test-'+marker,password:randomUUID()}
+const registered=await post(newUser,'/auth/register',201,{...credentials,nickname:'测试用户',ageBand:'TEEN',accepted:true})
+assert.ok(registered.userId)
+assert.equal((await newUser(prefix+'/me/pig',200)).points,0)
+assert.equal((await newUser(prefix+'/me/privacy',200)).ageBand,'TEEN')
+await post(newUser,'/me/consents',404)
+await post(newUser,'/me/logout',204)
+await newUser(prefix+'/me/privacy',403)
+await post(newUser,'/auth/login',200,credentials)
+await newUser(prefix+'/me/privacy',200)
+assert.ok((await auditor(prefix+'/admin/audit',200)).some(row=>row.actionCode==='PROJECT_PUBLISHED' && row.targetRef===draftId))
+await post(user, '/auth/logout', 204)
+await user(prefix + '/me/timeline', 401)
+console.log('PASS: donation, refunds, tickets, reconciliation, project workflow, privacy, moderation, support, signup, role checks and feeding.')

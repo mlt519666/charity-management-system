@@ -1,0 +1,73 @@
+# 慈善公益管理系统演示版
+
+这是面向验收的本地演示工程。用户端、组织工作台和平台工作台通过同一个入口访问，使用 Java 21、Spring Boot 4.0、Vue 3、TypeScript、MySQL 8.4 LTS 和 Flyway。数据库初始化时自动加载演示数据。
+
+## 下载后启动
+
+Windows 或 macOS 使用 Docker Desktop 的 Linux 容器。Linux 使用 Docker Engine 和 Compose 插件。首次构建需要访问容器镜像仓库、npm 与 Maven 仓库。
+
+在包含 `compose.yaml` 的目录运行：
+
+```sh
+docker compose up --build -d --wait
+```
+
+| 入口 | 地址 |
+| --- | --- |
+| 用户端 | [http://127.0.0.1:8088/](http://127.0.0.1:8088/) |
+| 组织方 | [http://127.0.0.1:8088/org/](http://127.0.0.1:8088/org/) |
+| 平台 | [http://127.0.0.1:8088/admin/](http://127.0.0.1:8088/admin/) |
+| 健康检查 | [http://127.0.0.1:8088/api/v1/health](http://127.0.0.1:8088/api/v1/health) |
+
+用户端可以点「进入演示用户」，也可以创建本地测试账号。组织方自动进入演示机构。平台端的身份选择器可以切换系统管理员、运营审核、财务与审计只读。演示身份、模拟渠道和种子数据由 `local` 配置启用，Compose 仅在本机环回地址发布应用端口。
+
+```sh
+docker compose ps
+docker compose logs app
+docker compose stop
+```
+
+停止时会保留 MySQL 数据卷。端口冲突时，在项目根目录创建 `.env` 并设置 `CHARITY_PORT=8098`，然后将上面地址的端口统一改为 8098。MySQL 在 Compose 内部访问，无需占用主机的 3306 端口。
+
+## 验收路径
+
+1. 在用户端进入演示账号。展开「查看项目详情与公示」。勾选同步，模拟捐赠 50 元，待确认后申请票据。
+2. 切到平台端的财务身份，在「财务与票据」开具演示票据。回到用户端刷新查看并下载。进行 20 元部分退款、30 元剩余退款，检查资金净额和票据作废状态。
+3. 在组织端提交资质材料编号供平台审核。新建项目、填写备案和预算并送审。在平台先用运营审核通过，再切换系统管理员确认上架。回到用户端刷新项目列表。组织端可再提交进展及结项，由平台审核后公示。
+4. 新建按份募集项目时，募集目标应等于每份金额乘以总份数。支付按整份确认。满额后停收，整份退款会释放余量。
+5. 在用户端开启广场互动，提交许愿或河灯。平台发布后回到广场刷新，体验点赞和举报。在平台结单后，从用户端查看处理结果。功德箱使用独立的模拟项目。
+6. 投递免费爱心并喂养，查看成长值及喂养记录。捐赠与退款影响财务净额，成长值按免费喂养规则计算。可切换审计身份查看操作记录和验证写入权限。
+
+## 开发与验证
+
+前端开发需要 Node.js 24 和 pnpm 11.25。后端开发需要 JDK 21 和 Maven 3.9，并连接您为项目单独创建的 `charity` MySQL 库。默认账号 `charity` 和密码 `charity_local` 仅用于本机开发。如需连接其他实例，可设置 `CHARITY_JDBC_URL`、`CHARITY_DB_USER` 和 `CHARITY_DB_PASSWORD`；Windows 原生启动脚本也支持通过 `-DbPort` 设置连接端口。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm contract:check
+pnpm build
+mvn -f services/backend/pom.xml package
+java -jar services/backend/target/charity-backend-0.1.0-SNAPSHOT-boot.jar --spring.profiles.active=local
+```
+
+开发时另开终端运行 `pnpm dev`，三个前端分别使用 5173、5174、5175，转发至本机 8080。Windows PowerShell 也可使用 `pwsh -NoProfile -File scripts/backend.ps1 -Action build` 和 `-Action run`。
+
+Docker 环境启动后，用下列命令核对页面资源、API 权限、模拟支付、退款、双人审核及广场流程。测试会生成演示记录，建议在专用测试库运行。
+
+```sh
+CHARITY_API_URL=http://127.0.0.1:8088 CHARITY_CHECK_PAGES=1 node scripts/smoke.mjs
+```
+
+PowerShell：
+
+```powershell
+$env:CHARITY_API_URL = 'http://127.0.0.1:8088'
+$env:CHARITY_CHECK_PAGES = '1'
+node scripts/smoke.mjs
+```
+
+OpenAPI 文件为 [contracts/openapi/local-v1.json](contracts/openapi/local-v1.json)，GitHub Actions 的 `Preview integration` 流程会从干净环境构建镜像并执行相同测试。
+
+## 演示数据与范围
+
+Flyway 在新 MySQL 库创建业务结构，原 PostgreSQL 数据需要单独迁移。项目原型覆盖 H5 和两个后台。身份认证、资质材料、捐赠回调、退款、票据和对账均为本地演示流程。微信小程序、独立 App、短信与微信登录、真实渠道与渠道账单、正式电子票据服务仍需接入对应平台。证书和票据下载目前生成带演示标识的文本文件。请用虚构数据验收。

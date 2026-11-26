@@ -1,0 +1,12 @@
+/.git
+/.local
+/.github
+/node_modules
+**/node_modules
+**/dist
+**/target
+**/*.docx
+**/*.zip
+**/*.log
+.env
+.env.*

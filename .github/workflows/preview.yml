@@ -1,0 +1,37 @@
+name: Preview integration
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Validate OpenAPI
+        run: |
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm contract:check
+      - name: Start MySQL and all three apps
+        run: docker compose up --build -d --wait --wait-timeout 150
+      - name: Verify webpages and business workflows
+        env:
+          CHARITY_API_URL: http://127.0.0.1:8088
+          CHARITY_CHECK_PAGES: '1'
+        run: node scripts/smoke.mjs
+      - name: Collect startup logs
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Remove test environment
+        if: always()
+        run: docker compose down -v
