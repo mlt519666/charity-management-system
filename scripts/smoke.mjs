@@ -82,6 +82,8 @@ assert.ok(Date.parse(disclosure.startsAt) < Date.parse(disclosure.endsAt))
 assert.ok(Number.isFinite(Date.parse(disclosure.publishedAt)))
 assert.ok(disclosure.beneficiary && disclosure.budgetSummary && disclosure.progressSummary)
 await guest(prefix + '/projects/' + outside, 404)
+await guest(prefix + '/projects/' + outside + '/progress', 404)
+assert.equal((await guest(prefix + '/projects/' + project.id + '/progress', 200))[0].body, disclosure.progressSummary)
 await org(prefix + '/org/projects/' + outside + '/dashboard', 404)
 assert.ok((await org(prefix + '/org/projects', 200)).every(row => row.id !== outside))
 const baseline = await admin(prefix + '/admin/dashboard', 200)
@@ -213,6 +215,7 @@ await post(user,'/demo/channel/handoffs/'+unitFirst+'/refunds',202,{amountFen:'9
 await eventually(visibleUnitProject, data=>data.remainingUnits===40)
 
 await post(org,'/org/projects/'+draftId+'/updates',204,{kind:'PROGRESS',body:'已采购图书'})
+assert.deepEqual(await guest(prefix+'/projects/'+draftId+'/progress',200),[])
 const pendingUpdate = (await reviewer(prefix+'/admin/project-updates',200)).find(row=>row.projectId===draftId)
 await post(reviewer,'/admin/project-updates/'+pendingUpdate.id+'/review',204,{decision:'APPROVE'})
 assert.equal((await guest(prefix+'/projects/'+draftId,200)).progressSummary,'已采购图书')
@@ -222,6 +225,8 @@ await post(admin,'/admin/project-updates/'+closing.id+'/review',204,{decision:'A
 const closed=await guest(prefix+'/projects/'+draftId,200)
 assert.equal(closed.status,'CLOSED')
 assert.equal(closed.donationOpen,false)
+const publicHistory=await guest(prefix+'/projects/'+draftId+'/progress',200)
+assert.deepEqual(publicHistory.map(row=>[row.kind,row.body]),[['CLOSE','完整结项公示'],['PROGRESS','已采购图书']])
 
 const own = await user(prefix+'/me/privacy',200)
 const settings = { donationAnonymous:true,plazaVisible:true,interactionAllowed:true,revision:own.revision }

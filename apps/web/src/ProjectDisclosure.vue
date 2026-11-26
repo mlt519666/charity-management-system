@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { api, errorMessage } from '../../shared/api'
-import type { ProjectDetails } from '../../shared/api'
+import { ApiError, api, errorMessage, statusName } from '../../shared/api'
+import type { ProjectDetails, PublicProgress } from '../../shared/api'
 
 const props = defineProps<{ projectId: string }>()
 const detail = ref<ProjectDetails>()
+const progress = ref<PublicProgress[]>([])
 const loading = ref(false)
 const failure = ref('')
 const dateTime = new Intl.DateTimeFormat('zh-CN', {
@@ -21,7 +22,16 @@ async function load() {
   loading.value = true
   failure.value = ''
   try {
-    detail.value = await api<ProjectDetails>('/projects/' + props.projectId)
+    const path = '/projects/' + props.projectId
+    const [project, timeline] = await Promise.all([
+      api<ProjectDetails>(path),
+      api<PublicProgress[]>(path + '/progress').catch(error => {
+        if (error instanceof ApiError && error.status === 404) return []
+        throw error
+      }),
+    ])
+    detail.value = project
+    progress.value = timeline
   } catch (error) {
     failure.value = errorMessage(error)
   } finally {
@@ -51,8 +61,16 @@ function onToggle(event: Event) {
       <dd>{{ detail.beneficiary || '暂无公示' }}</dd>
       <dt>善款预算</dt>
       <dd>{{ detail.budgetSummary || '暂无公示' }}</dd>
-      <dt>项目进展</dt>
-      <dd>{{ detail.progressSummary || '暂无公示' }}</dd>
+      <dt>进展与结项公示</dt>
+      <dd v-if="progress.length">
+        <ol class="public-history">
+          <li v-for="record in progress" :key="record.id">
+            <div class="small"><strong>{{ statusName(record.kind) }}</strong> · {{ displayDate(record.publishedAt) }}</div>
+            <p>{{ record.body }}</p>
+          </li>
+        </ol>
+      </dd>
+      <dd v-else>{{ detail.progressSummary || '暂无公示' }}</dd>
       <dt>项目公示时间（北京时间）</dt>
       <dd>{{ displayDate(detail.publishedAt) }}</dd>
     </dl>
@@ -65,4 +83,6 @@ summary { color: #275744; cursor: pointer; font-weight: 650; }
 dl { margin: .65rem 0 0; }
 dt { font-weight: 650; }
 dd { margin: 0 0 .55rem; color: #526258; overflow-wrap: anywhere; }
+.public-history { margin: .35rem 0; padding-inline-start: 1.3rem; }
+.public-history p { margin: .15rem 0 .5rem; }
 </style>

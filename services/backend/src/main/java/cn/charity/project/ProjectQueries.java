@@ -68,6 +68,23 @@ public class ProjectQueries {
             .orElseThrow(ApiException::missing);
     }
 
+    public record PublicProgress(UUID id, String kind, String body, OffsetDateTime publishedAt) {}
+
+    public List<PublicProgress> publicProgress(UUID project) {
+        String id = project.toString();
+        db.sql("SELECT id FROM project WHERE id=:id AND published_revision IS NOT NULL")
+            .param("id",id).query(String.class).optional().orElseThrow(ApiException::missing);
+        return db.sql("""
+            SELECT u.id,u.kind,u.body,u.published_at FROM project_update u
+            WHERE u.project_id=:id AND u.state='PUBLISHED'
+            UNION ALL
+            SELECT p.id,'PROGRESS',pub.public_body->>'$.progressSummary',pub.published_at
+            FROM project p JOIN project_publication pub ON pub.project_id=p.id AND pub.revision=p.published_revision
+            WHERE p.id=:id AND NULLIF(pub.public_body->>'$.progressSummary','null') IS NOT NULL
+            ORDER BY published_at DESC,id DESC LIMIT 50
+            """).param("id",id).query(PublicProgress.class).list();
+    }
+
     public record OrgProject(UUID id, String title, String status, String targetFen, String netFen,
                              long donors, long donations, String reviewNote) {}
 

@@ -98,6 +98,9 @@ public class LocalApi {
     @GetMapping("/api/v1/projects/{id}")
     ProjectQueries.ProjectDetails project(@PathVariable UUID id) { return projects.publicProject(id); }
 
+    @GetMapping("/api/v1/projects/{id}/progress")
+    List<ProjectQueries.PublicProgress> progress(@PathVariable UUID id) { return projects.publicProgress(id); }
+
     @PostMapping("/api/v1/me/consents")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String,UUID> consent(HttpServletRequest request) {

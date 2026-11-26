@@ -36,6 +36,7 @@ export type ProjectDetails = Project & {
   filingNo: string | null; startsAt: string; endsAt: string; publishedAt: string
   beneficiary: string | null; budgetSummary: string | null; progressSummary: string | null
 }
+export type PublicProgress = { id: string; kind: 'PROGRESS' | 'CLOSE'; body: string; publishedAt: string }
 export type OrgProject = Pick<Project,'id' | 'title' | 'status' | 'targetFen' | 'netFen'> & {
   donors: number; donations: number; reviewNote: string | null
 }

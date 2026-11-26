@@ -5127,6 +5127,56 @@
           }
         ]
       }
+    },
+    "/api/v1/projects/{id}/progress": {
+      "get": {
+        "operationId": "getPublicProjectProgress",
+        "summary": "按发布时间倒序查询已审核的项目进展与结项公示",
+        "tags": [
+          "项目"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回最新 50 条已发布公示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublicProgress"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误或缺少请求头",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不可见或不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6647,6 +6697,35 @@
         },
         "required": [
           "amountFen"
+        ]
+      },
+      "PublicProgress": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PROGRESS",
+              "CLOSE"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "body",
+          "publishedAt"
         ]
       }
     }
