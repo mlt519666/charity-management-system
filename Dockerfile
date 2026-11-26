@@ -7,7 +7,11 @@ COPY apps/org/package.json apps/org/
 COPY apps/admin/package.json apps/admin/
 RUN pnpm install --frozen-lockfile
 COPY apps/ apps/
-RUN pnpm --filter @charity/web build \
+COPY contracts/ contracts/
+COPY scripts/check-contract.mjs scripts/
+COPY services/backend/src/main/java/cn/charity/platform/LocalApi.java services/backend/src/main/java/cn/charity/platform/
+RUN pnpm contract:check \
+    && pnpm --filter @charity/web build \
     && pnpm --filter @charity/org build --base=/org/ \
     && pnpm --filter @charity/admin build --base=/admin/
 
