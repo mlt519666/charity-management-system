@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import WorkbenchSky from '../../shared/WorkbenchSky.vue'
+import '../../shared/workbench.css'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { API, api, chinaDateTime, errorMessage, money, post, statusName, toFen } from '../../shared/api'
 import type { AuditRow, ChannelEvent, Counts, DonationTicket, GrowthRule, LedgerRow, ManagedUser, PlatformAccess, PlazaPost, Project, ProjectReview, ProjectUpdate, Qualification, Reconciliation, StaffRole, Support } from '../../shared/api'
 import ReviewActions from './ReviewActions.vue'
@@ -99,8 +101,9 @@ async function refresh() {
       logs.value = await api<AuditRow[]>('/admin/audit')
   }
 }
+const moduleOpen=ref(false)
 function open(section: Section) {
-  return run(async () => { page.value = section; await refresh() })
+  return run(async () => { page.value = section; moduleOpen.value=true; await refresh(); await nextTick(); document.getElementById("workbench-module")?.scrollIntoView() })
 }
 function mutate(path: string, input?: object, success = '操作已完成。') {
   return run(async () => { await post(path,input); await refresh() }, success)
@@ -126,6 +129,7 @@ function assumeRole() {
   return run(async () => {
     await post('/demo/session', { role: demoRole.value })
     access.value = await api<PlatformAccess>('/admin/access')
+    moduleOpen.value = false
     page.value = 'overview'
     await refresh()
   })
@@ -134,7 +138,8 @@ onMounted(assumeRole)
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell star-workbench">
+    <WorkbenchSky />
     <header><strong class="brand">平台工作台 · 本地演示</strong><a :href="userUrl">用户端</a></header>
     <main>
       <section class="hero"><div class="eyebrow">慈善公益管理系统</div><h1>平台管理</h1>
@@ -143,12 +148,13 @@ onMounted(assumeRole)
           <button class="secondary" :disabled="loading">切换身份</button>
         </form>
         <p v-if="access" class="small muted">当前权限 {{ statusName(access.role) }}</p>
-        <nav class="action section-nav" aria-label="平台模块">
+        <nav class="star-planks" aria-label="平台模块">
           <button v-for="[id, label] in visibleSections" :key="id" :class="{secondary: page !== id}" :aria-pressed="page === id" :disabled="loading" @click="open(id)">{{ label }}</button>
         </nav>
       </section>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="message" class="notice" role="status">{{ message }}</p>
+      <div v-show="moduleOpen" id="workbench-module" class="workbench-module">
       <div class="row"><span v-if="loading" class="muted" role="status">正在加载…</span><span v-else></span><button class="secondary" :disabled="loading" @click="run(refresh)">刷新当前模块</button></div>
       <template v-if="page === 'overview'">
         <section v-if="totals" class="stats" aria-label="渠道指标">
@@ -284,6 +290,7 @@ onMounted(assumeRole)
           <p class="small muted">操作者 {{ entry.actorRef }} · 对象 {{ entry.targetRef }}</p>
         </article>
       </section>
+      </div>
     </main>
   </div>
 </template>

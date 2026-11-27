@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import WorkbenchSky from '../../shared/WorkbenchSky.vue'
+import '../../shared/workbench.css'
+import { nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { api, chinaDateTime, errorMessage, money, post, statusName, toFen } from '../../shared/api'
 import type { Donor, Draft, OrgProject, ProjectUpdate, Qualification } from '../../shared/api'
 
@@ -106,6 +108,14 @@ function openDonors(project: OrgProject) {
     donorProject.value = project.title
   })
 }
+const activeModule=ref(location.hash.slice(1))
+async function syncModule(){
+  activeModule.value=location.hash.slice(1)
+  await nextTick()
+  document.getElementById(activeModule.value)?.scrollIntoView()
+}
+onMounted(()=>window.addEventListener('hashchange',syncModule))
+onUnmounted(()=>window.removeEventListener('hashchange',syncModule))
 onMounted(() => run(async () => {
   await post('/demo/session', { role: 'org' })
   await refresh()
@@ -113,15 +123,16 @@ onMounted(() => run(async () => {
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell star-workbench">
+    <WorkbenchSky />
     <header><strong class="brand">组织工作台 · 本地演示</strong><a :href="userUrl">用户端</a></header>
     <main>
       <section class="hero"><div class="eyebrow">青禾社区公益中心</div><h1>项目管理</h1>
-        <nav class="section-nav" aria-label="组织端导航"><a href="#fundraising">募集看板</a><a href="#draft">项目草稿</a><a href="#qualifications">机构认证</a><a href="#updates">进展与结项</a></nav>
+        <nav class="star-planks" aria-label="组织端导航"><a href="#fundraising">募集看板</a><a href="#draft">项目草稿</a><a href="#qualifications">机构认证</a><a href="#updates">进展与结项</a></nav>
       </section>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="message" class="notice" role="status">{{ message }}</p>
-      <section id="fundraising" class="card">
+      <section v-show="activeModule === 'fundraising'" id="fundraising" class="card workbench-module">
         <div class="row"><h2>募集看板</h2><button class="secondary" :disabled="busy" @click="run(refresh)">刷新</button></div>
         <p v-if="projects.length === 0" class="muted">暂无本组织项目。</p>
         <div v-else class="table-area">
@@ -142,7 +153,7 @@ onMounted(() => run(async () => {
           <div v-for="record in donors" :key="record.reference + record.paidAt" class="row small"><span>{{ record.reference }}</span><span>{{ money(record.amountFen) }} · {{ chinaDateTime(record.paidAt) }}</span></div>
         </div>
       </section>
-      <section id="draft" class="card">
+      <section v-show="activeModule === 'draft'" id="draft" class="card workbench-module">
         <h2>{{ editing ? '编辑项目草稿' : '新建项目草稿' }}</h2>
         <form @submit.prevent="saveDraft">
           <div class="form-grid">
@@ -163,7 +174,7 @@ onMounted(() => run(async () => {
           <div class="action"><button :disabled="busy">保存草稿</button><button v-if="editing" type="button" class="secondary" @click="resetDraft">取消编辑</button></div>
         </form>
       </section>
-      <section id="qualifications" class="card">
+      <section v-show="activeModule === 'qualifications'" id="qualifications" class="card workbench-module">
         <h2>机构认证</h2>
         <form class="horizontal" @submit.prevent="saveQualification">
           <label class="field">资质材料编号<input v-model.trim="qualification.evidenceRef" required maxlength="500"></label>
@@ -176,7 +187,7 @@ onMounted(() => run(async () => {
           <span class="tag">{{ statusName(record.status) }}</span>
         </div>
       </section>
-      <section id="updates" class="card">
+      <section v-show="activeModule === 'updates'" id="updates" class="card workbench-module">
         <h2>进展与结项</h2>
         <form @submit.prevent="saveUpdate">
           <div class="form-grid">

@@ -220,3 +220,11 @@ body:has(.game-shell),body:has(.game-channel){
   .river-explore .river-tip,.river-explore .river-reaction{bottom:3.75rem}
   .game-shell:has(.river-explore) .river-map{margin-block:.35rem}
 }
+.river-hint{position:absolute;z-index:1;transform:translate(-50%,-100%);pointer-events:none;
+  max-width:min(11rem,42%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  border-radius:999px;background:#152539ed;border:1px solid #759cae;color:#e7f9f4;
+  font:650 clamp(.68rem,1.35vw,.82rem)/1.3 "Microsoft YaHei","PingFang SC",sans-serif;padding:.3rem .58rem;
+  box-shadow:0 4px 14px #09152391;animation:hint-in .18s ease-out}
+.river-companions{margin-top:.38rem}
+@keyframes hint-in{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.river-hint{animation:none}}

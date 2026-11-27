@@ -98,16 +98,54 @@ public class LocalOperations {
     }
 
     @Transactional
-    public Map<String,Long> enter(UUID user) {
+    public Map<String,Object> enter(UUID user,RiverInput input) {
         active(user);
-        if (privacy(user).plazaVisible()) {
-            db.sql("""
-                INSERT INTO plaza_presence(user_id,last_seen) VALUES(:id,NOW(6))
-                ON DUPLICATE KEY UPDATE last_seen=NOW(6)
-                """).param("id",user.toString()).update();
+        var profile=privacy(user);
+        if (!profile.plazaVisible()) return Map.of("online",online(),"peers",List.of());
+        double distance=input==null?4:input.distance();
+        double offset=input==null?7.2:input.offset();
+        if (!Double.isFinite(distance) || distance<0 || distance>1000000 || !Double.isFinite(offset) || offset<3.9 || offset>9.2)
+            throw ApiException.invalid("RIVER_POSITION","河岸位置超出范围");
+        String actor=user.toString();
+        String target=input==null || input.target()==null?null:input.target().toString();
+        if (target!=null) {
+            if (!profile.interactionAllowed() || actor.equals(target) || !List.of("NUDGE","HOP").contains(input.gesture()==null?"":input.gesture()))
+                throw ApiException.invalid("RIVER_GESTURE","无法进行此互动");
+            if (!db.sql("""
+                SELECT EXISTS(SELECT 1 FROM plaza_presence p JOIN user_privacy q ON q.user_id=p.user_id
+                JOIN app_user u ON u.id=p.user_id AND u.status='ACTIVE'
+                WHERE p.user_id=:target AND q.plaza_visible AND q.interaction_allowed
+                  AND ABS(p.river_distance-:distance)<=9 AND p.last_seen>NOW(6)-INTERVAL 15 SECOND)
+                """).param("target",target).param("distance",distance).query(Boolean.class).single())
+                throw ApiException.conflict("RIVER_PEER_AWAY","这只小猪已经走远或关闭了互动");
         }
-        return Map.of("online",online());
+        db.sql("""
+            INSERT INTO plaza_presence(user_id,last_seen,river_distance,bank_offset) VALUES(:id,NOW(6),:distance,:offset)
+            ON DUPLICATE KEY UPDATE last_seen=NOW(6),river_distance=:distance,bank_offset=:offset
+            """).param("id",actor).param("distance",distance).param("offset",offset).update();
+        if (target!=null) {
+            int acted=db.sql("""
+                UPDATE plaza_presence SET gesture=:gesture,gesture_target=:target,gesture_at=NOW(6)
+                WHERE user_id=:id AND (gesture_at IS NULL OR gesture_at<NOW(6)-INTERVAL 2 SECOND)
+                """).param("id",actor).param("gesture",input.gesture()).param("target",target).update();
+            if (acted==0) throw ApiException.conflict("RIVER_WAIT","等一小会儿再打招呼");
+        }
+        var peers=db.sql("""
+            SELECT p.user_id id,u.nickname,g.growth_points points,p.river_distance distance,p.bank_offset offset,
+                   q.interaction_allowed interactive,
+                   IF(p.gesture_target=:id AND p.gesture_at>NOW(6)-INTERVAL 10 SECOND,p.gesture,NULL) gesture,
+                   IF(p.gesture_target=:id AND p.gesture_at>NOW(6)-INTERVAL 10 SECOND,p.gesture_at,NULL) gesture_at
+            FROM plaza_presence p JOIN app_user u ON u.id=p.user_id AND u.status='ACTIVE'
+            JOIN pig g ON g.user_id=u.id JOIN user_privacy q ON q.user_id=u.id AND q.plaza_visible
+            WHERE p.user_id<>:id AND p.last_seen>NOW(6)-INTERVAL 15 SECOND AND ABS(p.river_distance-:distance)<=32
+            ORDER BY ABS(p.river_distance-:distance),p.user_id LIMIT 16
+            """).param("id",actor).param("distance",distance).query(RiverPeer.class).list();
+        return Map.of("online",online(),"peers",peers);
     }
+
+    public record RiverInput(double distance,double offset,UUID target,String gesture) {}
+    public record RiverPeer(String id,String nickname,int points,double distance,double offset,boolean interactive,
+                            String gesture,OffsetDateTime gestureAt) {}
 
     public void leave(UUID user) {
         db.sql("DELETE FROM plaza_presence WHERE user_id=:id").param("id",user.toString()).update();

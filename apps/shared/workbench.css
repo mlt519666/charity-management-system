@@ -1,0 +1,77 @@
+body:has(.star-workbench){background:#11182a;color:#e6edf7;color-scheme:dark}
+.star-workbench{
+  --line:#3e586f;--muted:#afc1d5;--mint:#b4f0dd;
+  isolation:isolate;position:relative;max-width:1210px;
+  font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+}
+.star-workbench header{border-color:#40566f}
+.star-workbench .brand,.star-workbench a{color:var(--mint)}
+.star-workbench .muted{color:var(--muted)}
+.star-workbench .eyebrow{color:#a5dcd4}
+.star-workbench .hero{padding:clamp(2.2rem,12vh,7rem) 0 1.8rem;text-align:center}
+.star-workbench .hero h1{
+  font-size:clamp(3rem,9vw,7rem);letter-spacing:.07em;line-height:1.14;color:#f8edf4;
+  text-shadow:0 0 36px #d5a5d94a;
+}
+.star-workbench .hero .short-form{margin:1rem auto 0;justify-content:center}
+.star-workbench .hero .short-form .field{text-align:left}
+.workbench-sky{
+  position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;
+  background:radial-gradient(ellipse at 70% 8%,#2a294b,transparent 54%),
+    radial-gradient(ellipse at 20% 70%,#193747,transparent 50%),#11182a;
+}
+.workbench-sky i{
+  position:absolute;width:var(--size);height:var(--size);border-radius:100%;
+  color:#9be9f4;background:currentColor;box-shadow:0 0 10px currentColor;
+  animation:star-wind 7s infinite alternate ease-in-out;
+}
+@keyframes star-wind{from{transform:translate3d(-7px,-3px,0);opacity:.24}to{transform:translate3d(7px,4px,0);opacity:.95}}
+.star-planks{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:clamp(.6rem,2vw,1.4rem);
+  margin:1.3rem 0 .4rem;padding-top:clamp(3.9rem,13vh,7.2rem);
+  perspective:720px;
+}
+.star-workbench .star-planks > :is(a,button){
+  --fall:clamp(3.75rem,12vh,6.8rem);
+  position:relative;display:grid;place-items:center;text-decoration:none;
+  min-height:3.45rem;padding:.65rem .5rem;white-space:normal;
+  border:1px solid #b78c68;border-radius:9px;
+  background:repeating-linear-gradient(174deg,transparent 0 8px,#ffcb9120 10px,transparent 12px),linear-gradient(155deg,#6b4c4a,#39283b);
+  color:#fff0d3;box-shadow:0 5px 0 #251c31,0 12px 23px #07111b99,inset 0 1px #ffd0a45e;
+  font-weight:760;font-size:clamp(.85rem,1.5vw,1.07rem);
+  transform-origin:center calc(-1 * var(--fall));animation:plank-wind 6.4s alternate infinite ease-in-out;
+}
+.star-workbench .star-planks > :nth-child(2n){animation-delay:-2.7s}
+.star-workbench .star-planks > :nth-child(3n){animation-delay:-4.8s}
+.star-planks > :is(a,button)::before{
+  content:"";position:absolute;bottom:100%;left:50%;width:2px;height:var(--fall);transform:translateX(-50%);
+  background:linear-gradient(0deg,#a2937d,#fff0af 30%,#bceefa55 78%,transparent);
+  box-shadow:0 0 9px #bceefa49;
+}
+.star-planks > :is(a,button)::after{
+  content:"✦";position:absolute;left:50%;bottom:calc(100% + var(--fall) * .36);
+  transform:translateX(-50%);font-size:1.5rem;color:#ffdd9b;text-shadow:0 0 14px #ffd682;
+}
+.star-workbench .star-planks > :is(a,button):hover,.star-workbench .star-planks [aria-pressed="true"]{
+  background:linear-gradient(150deg,#886448,#503847);border-color:#f4ce8f;
+  color:#fff5da;animation-play-state:paused;
+}
+@keyframes plank-wind{from{transform:rotateZ(-2.6deg) rotateY(-9deg) translateZ(0)}to{transform:rotateZ(2.6deg) rotateY(9deg) translateZ(5px)}}
+.star-workbench .card{background:#19283cee;border-color:var(--line);box-shadow:0 9px 35px #090e1e52}
+.star-workbench .card h2{color:#f1edf8;font-size:clamp(1.18rem,2vw,1.42rem)}
+.star-workbench .field{color:#dbe7f5}
+.star-workbench :is(input,select,textarea),.star-workbench .field :is(input,select,textarea){background:#121d30;color:#e6edf7;border-color:#627c93}
+.star-workbench .tag,.star-workbench button.secondary:not(.star-planks > button){background:#253e50;color:#c6eee7}
+.star-workbench button{background:#2d605d;color:#e6fff3}
+.star-workbench button:hover:not(:disabled){filter:brightness(1.16)}
+.star-workbench :is(th,td,.record,.entry){border-color:var(--line)}
+.star-workbench .notice{background:#284857;color:#d2f5e9}
+.star-workbench .error{background:#542b43;color:#ffdee5}
+.star-workbench :focus-visible{outline-color:#ffcf84}
+.star-workbench .workbench-module{scroll-margin-top:1rem}
+@media(max-width:550px){
+  .star-planks{grid-template-columns:repeat(2,1fr);row-gap:3.7rem}
+  .star-workbench .hero{padding-top:2.8rem}
+  .star-workbench .star-planks > :is(a,button){--fall:3.3rem}
+}
+@media(prefers-reduced-motion:reduce){.workbench-sky i,.star-workbench .star-planks > :is(a,button){animation:none}}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { riverStations, type RiverObject, type RiverStop, type RiverTarget } from './riverStations'
+import { riverStations, type RiverObject, type RiverPeer, type RiverStop, type RiverTarget } from './riverStations'
 
 const props = defineProps<{
   stop: RiverStop
@@ -10,6 +10,7 @@ const props = defineProps<{
   projects?: RiverObject[]
   lanterns?: RiverObject[]
   effect?: { kind: 'WISH' | 'LAMP'; isPublic: boolean }
+  peers?: RiverPeer[]
 }>()
 const emit = defineEmits<{ open: [target: RiverTarget]; feed: [] }>()
 const canvasHost = ref<HTMLDivElement>()
@@ -18,6 +19,7 @@ const paused = ref(false)
 const loaded = ref(false)
 const unavailable = ref(false)
 const activity = ref('')
+const hints = ref<{label:string;x:number;y:number}[]>([])
 const activeDirection = ref('')
 const station = computed(() => riverStations.find(item => item.id === props.stop))
 const directions = [
@@ -83,6 +85,11 @@ watch(paused, updateMotion)
 watch(() => props.stop, stop => world?.visit(stop))
 watch(() => props.projects, items => world?.projects(items ?? []))
 watch(() => props.lanterns, items => world?.lanterns(items ?? []))
+watch(() => props.peers, items => world?.peers(items ?? []))
+defineExpose({
+  location: () => world?.location(),
+  perform: (action:RiverPeer['gesture'], id:string) => world?.perform(action,id),
+})
 watch(() => props.effect, effect => {
   if (!effect) return
   world?.play(effect.kind)
@@ -112,10 +119,11 @@ onMounted(async () => {
     if (disposed) return
     world = createRiverWorld(host, surface.value, target => emit('open', target),
       () => { if (!activity.value.includes('成长值')) announce('小猪开心地跳了一下！') },
-      () => { unavailable.value = true })
+      () => { unavailable.value = true }, labels => { hints.value=labels })
     loaded.value = true
     world.projects(props.projects ?? [])
     world.lanterns(props.lanterns ?? [])
+    world.peers(props.peers ?? [])
     if (props.stop !== 'home') world.visit(props.stop)
     document.addEventListener('visibilitychange', updateMotion)
     window.addEventListener('blur', releaseControl)
@@ -146,6 +154,8 @@ onUnmounted(() => {
         role="region" aria-label="3D 星河场景，方向键移动小猪，按回车互动"
         @keydown="handleKey" @pointerdown="beginTap" @pointerup="finishTap" @pointercancel="pointer = undefined"
       ></div>
+      <span v-for="(hint,index) in hints" :key="hint.label+index" class="river-hint" aria-hidden="true"
+        :style="{left:hint.x+'px',top:hint.y+'px'}">{{ hint.label }}</span>
       <div class="river-place">
         <span aria-hidden="true">{{ station?.icon }}</span>
         <div><span>青禾星河</span><strong>{{ station?.landmark }}</strong></div>

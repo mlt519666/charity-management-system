@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { riverStations, type RiverStop, type RiverTarget } from './riverStations'
+import { riverStations, type RiverPeer, type RiverStop, type RiverTarget } from './riverStations'
 import { buildScenery, riverX } from './riverScenery'
 
 type FeedingEffect = { delta: number; promoted: boolean }
@@ -164,6 +164,7 @@ export function createRiverWorld(
   onTarget: (target: RiverTarget) => void,
   onInteraction: () => void,
   onContextLost: () => void,
+  onHints: (hints: { label:string; x:number; y:number }[]) => void = () => {},
 ) {
   const scene = new THREE.Scene()
   scene.fog = new THREE.FogExp2(0x18233d, 0.042)
@@ -233,6 +234,39 @@ export function createRiverWorld(
   scene.add(shadow)
 
   const target = new THREE.Vector3().copy(pig.root.position)
+  const companions = new Map<string,{ peer:RiverPeer; model:THREE.Group; motion:number }>()
+  let gesture: RiverPeer['gesture']
+  let gestureTime = 0
+  let hintTime = -1
+  function perform(action:RiverPeer['gesture'], id:string) {
+    gesture = action
+    gestureTime = 1
+    const companion = companions.get(id)
+    if (companion) {
+      companion.motion = 1
+      pig.root.rotation.y = Math.atan2(companion.model.position.x-pig.root.position.x,companion.model.position.z-pig.root.position.z)
+    }
+  }
+  function setPeers(peers:RiverPeer[]) {
+    for (const [id, entry] of companions) if (!peers.some(peer=>peer.id===id)) {
+      entry.model.removeFromParent()
+      companions.delete(id)
+    }
+    peers.forEach((peer,i)=>{
+      const old=companions.get(peer.id)
+      if (old) {
+        if (peer.gestureAt && peer.gestureAt!==old.peer.gestureAt) perform(peer.gesture,peer.id)
+        old.peer=peer
+      } else {
+        const model=pig.character.clone(true)
+        model.scale.setScalar(1.15)
+        model.position.set(riverX(peer.distance)+peer.offset+(i%2?-.65:.65),.085,-peer.distance-1.4)
+        scene.add(model)
+        companions.set(peer.id,{peer,model,motion:0})
+        if (peer.gestureAt) perform(peer.gesture,peer.id)
+      }
+    })
+  }
   const step = new THREE.Vector3()
   const raycaster = new THREE.Raycaster()
   const pointer = new THREE.Vector2()
@@ -276,9 +310,15 @@ export function createRiverWorld(
     pointer.set(((clientX - box.left) / box.width) * 2 - 1, -((clientY - box.top) / box.height) * 2 + 1)
     raycaster.setFromCamera(pointer, camera)
     const pigHit = raycaster.intersectObject(pig.root, true)[0]
-    const object = raycaster.intersectObjects(scenery.pickables,false)[0]?.object
-    if (object && (!pigHit || raycaster.ray.origin.distanceTo(object.getWorldPosition(hit)) < pigHit.distance)) {
-      onTarget(object.userData.target as RiverTarget)
+    const object = raycaster.intersectObjects(scenery.pickables,false)[0]
+    const peerHit = [...companions.values()].map(entry=>({entry,hit:raycaster.intersectObject(entry.model,true)[0]}))
+      .filter(item=>item.hit).sort((a,b)=>a.hit!.distance-b.hit!.distance)[0]
+    if (peerHit && peerHit.hit!.distance < Math.min(pigHit?.distance ?? Infinity,object?.distance ?? Infinity)) {
+      onTarget({kind:'peer',id:peerHit.entry.peer.id})
+      return
+    }
+    if (object && object.distance < (pigHit?.distance ?? Infinity)) {
+      onTarget(object.object.userData.target as RiverTarget)
       return
     }
     if (pigHit) { interact(); return }
@@ -361,10 +401,48 @@ export function createRiverWorld(
     cameraFocus.x = THREE.MathUtils.lerp(cameraFocus.x, pig.root.position.x, follow)
     cameraFocus.y = THREE.MathUtils.lerp(cameraFocus.y, pig.root.position.z, follow)
     scenery.animate(time,dt,-cameraFocus.y)
+    gestureTime=Math.max(0,gestureTime-dt*1.35)
+    const actionWave=Math.sin(gestureTime*Math.PI)
+    if (gesture==='HOP') pig.character.position.y+=actionWave*.65
+    if (gesture==='NUDGE') pig.head.rotation.x+=actionWave*.47
+    let index=0
+    for (const entry of companions.values()) {
+      const {model,peer}=entry
+      entry.motion=Math.max(0,entry.motion-dt*1.35)
+      const nextX=riverX(peer.distance)+peer.offset+(index++%2?-.65:.65)
+      const nextZ=-peer.distance-1.4
+      const dx=nextX-model.position.x, dz=nextZ-model.position.z
+      if (Math.hypot(dx,dz)>.16) model.rotation.y=Math.atan2(dx,dz)
+      model.position.x+=dx*Math.min(1,dt*4)
+      model.position.z+=dz*Math.min(1,dt*4)
+      model.position.y=.085+Math.sin(time*3+index)*.045+Math.sin(entry.motion*Math.PI)*(gesture==='HOP'?.62:.12)
+      model.rotation.x=gesture==='NUDGE'?Math.sin(entry.motion*Math.PI)*.22:0
+    }
     stars.position.set(cameraFocus.x-5,0,cameraFocus.y)
     fireflies.position.set(cameraFocus.x-4,0,cameraFocus.y)
     moon.position.set(cameraFocus.x-10,10,cameraFocus.y-34)
     placeCamera()
+    if (surface && time-hintTime>.12) {
+      hintTime=time
+      scene.updateMatrixWorld(true)
+      camera.updateMatrixWorld()
+      const bounds=surface.getBoundingClientRect(), canvas=host.getBoundingClientRect()
+      const nearby= scenery.pickables.map(item=>{
+        const pos=item.getWorldPosition(new THREE.Vector3())
+        const id=item.userData.target as RiverTarget
+        return {pos,label:id.kind==='station'?riverStations.find(station=>station.id===id.id)?.name:item.parent?.userData.label}
+      })
+      for (const {model,peer} of companions.values()) nearby.push({pos:model.position.clone().add(new THREE.Vector3(0,1.3,0)), label:peer.nickname})
+      const hints=nearby.map(item=>({...item,distance:Math.hypot(item.pos.x-pig.root.position.x,item.pos.z-pig.root.position.z)}))
+        .filter(item=>item.label && item.distance<9).sort((a,b)=>a.distance-b.distance).flatMap(item=>{
+          item.pos.y+=.7
+          item.pos.project(camera)
+          const x=(1+item.pos.x)*canvas.width/2+canvas.left-bounds.left
+          const y=(1-item.pos.y)*canvas.height/2+canvas.top-bounds.top
+          return x>38 && x<bounds.width-38 && y>38 && y<bounds.height-20?[{label:item.label as string,x,y}]:[]
+        })
+      onHints(hints.filter((hint,i)=>!hints.slice(0,i).some(other=>Math.abs(hint.x-other.x)<82 && Math.abs(hint.y-other.y)<28)).slice(0,4))
+    }
     renderer.render(scene, camera)
   }
   function tick(now: number) {
@@ -399,6 +477,9 @@ export function createRiverWorld(
     },
     hold(x: number, z: number) { held.set(x, z) },
     tap,
+    peers: setPeers,
+    perform,
+    location: () => ({distance:-pig.root.position.z,offset:pig.root.position.x-riverX(-pig.root.position.z)}),
     projects: scenery.projects,
     lanterns: scenery.lanterns,
     play(kind: 'WISH' | 'LAMP') { if (!paused) scenery.play(kind) },

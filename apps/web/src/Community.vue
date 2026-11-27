@@ -6,8 +6,8 @@ import type { DonationTicket, FeedEntry, GrowthRule, PlazaPost, Privacy, Project
 import type { RiverStop } from './riverStations'
 
 const props = defineProps<{ projects: Project[]; timeline: Receipt[]; signedIn: boolean
-  panel?: RiverStop | 'project' | 'login'; publicPosts: PlazaPost[]; lanternId: string }>()
-const emit = defineEmits<{ refreshPublic: []; released: [kind: 'WISH' | 'LAMP', isPublic: boolean]; open: [id: RiverStop]; openLantern: [id: string] }>()
+  panel?: RiverStop | 'project' | 'login' | 'peer'; publicPosts: PlazaPost[]; lanternId: string }>()
+const emit = defineEmits<{ refreshPublic: []; released: [kind: 'WISH' | 'LAMP', isPublic: boolean]; open: [id: RiverStop]; openLantern: [id: string]; privacyChanged:[profile:Privacy] }>()
 const wishFilter = ref('')
 const kind = computed(() => props.panel === 'wish' ? 'WISH' : 'LAMP')
 const activeLantern = computed(() => props.publicPosts.find(item => item.kind === 'LAMP' && item.id === props.lanternId))
@@ -55,6 +55,7 @@ async function refresh() {
 function setPrivacy() {
   return run(async () => {
     privacy.value = await api<Privacy>('/me/privacy', {method: 'PUT', body: JSON.stringify(privacy.value)})
+    emit('privacyChanged',privacy.value)
   }, '隐私设置已保存。')
 }
 function submitPost() {
@@ -186,7 +187,7 @@ watch(() => props.panel, panel => {
       <form v-if="privacy" @submit.prevent="setPrivacy">
         <p>{{ privacy.nickname }} · {{ statusName(privacy.ageBand) }}</p>
         <label class="check"><input v-model="privacy.donationAnonymous" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">默认匿名捐赠</label>
-        <label class="check"><input v-model="privacy.plazaVisible" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">允许计入广场在线数</label>
+        <label class="check"><input v-model="privacy.plazaVisible" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">公开在线小猪、昵称和成长值</label>
         <label class="check"><input v-model="privacy.interactionAllowed" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">允许广场互动</label>
         <button :disabled="busy">保存隐私设置</button>
       </form>

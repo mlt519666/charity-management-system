@@ -4,6 +4,7 @@ import { riverStations, type RiverObject, type RiverStop, type RiverTarget } fro
 export const riverX = (distance: number) => 2.5 * Math.sin(distance * 0.114) + 1.4 * Math.sin(distance * 0.049)
 const reach = 28
 const bankY = 0.085
+const distanceOf = (id: RiverStop) => riverStations.find(station => station.id === id)!.distance
 
 export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
   const land = new T.MeshStandardMaterial({ color: 0x234e4e, roughness: 0.93, side: T.DoubleSide })
@@ -24,6 +25,10 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
   const lampShade = new T.CylinderGeometry(0.34, 0.49, 0.50, 8)
   const lampBase = new T.CylinderGeometry(0.48, 0.35, 0.13, 8)
   const roof = new T.CylinderGeometry(0, 1, 1, 4)
+  const fishBody = new T.SphereGeometry(1, 10, 7)
+  const fishTail = new T.ConeGeometry(1, 1, 4)
+  const fishColors = [0xffa96f,0x81e8db,0xe3f598,0xcb9aee,0xf382ad]
+    .map(color => new T.MeshBasicMaterial({color}))
   const heartShape = new T.Shape()
   heartShape.moveTo(0, -0.6)
   heartShape.bezierCurveTo(-1.3, 0.1, -0.45, 0.9, 0, 0.45)
@@ -45,6 +50,9 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
   const stations = new Map<RiverStop, T.Group>()
   const trees: T.Group[] = []
   const chunks = new Map<number, T.Group>()
+  const schools = new Map<number, T.Group[]>()
+  let activeReach = -1
+  let leapStarted = 0
   const starGroup = new T.Group()
   const publicGroup = new T.Group()
   const effects = new T.Group()
@@ -158,6 +166,7 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
       group.removeFromParent()
       for (const child of group.children.slice(0,3)) (child as T.Mesh).geometry.dispose()
       chunks.delete(key)
+      schools.delete(key)
     }
     for (let key = current-1; key <= current+3; key++) {
       if (chunks.has(key)) continue
@@ -177,7 +186,27 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
           tree(pine,.64+Math.abs(Math.sin(i+key))*.3)
           group.add(pine)
         }
+        const patchX = riverX(d)+side*(5.2+2.7*(.5+.5*Math.sin(i*12.7+key)))
+        mesh(group,stoneGeo,rock,patchX,.21,-d,.34,.24,.26)
+        for (let j=0;j<3;j++) {
+          const xj=patchX+.25*j, zj=-d+.27*Math.sin(j+i)
+          mesh(group,post,foliage[j]!,xj,.19,zj,.28,.32+j*.06,.28)
+          if (i%2===0) mesh(group,glowGeo,j===1?rose:gold,xj,.39+j*.055,zj,.075,.08,.075)
+        }
       }
+      const count = 3 + Math.abs(Math.imul(key+17,1103515245) >>> 12)%3
+      const fish = Array.from({length:count},(_,i)=>{
+        const model=new T.Group()
+        const color=fishColors[Math.abs(key+i)%fishColors.length]!
+        const scale=.7+.45*(.5+.5*Math.sin(key*13.3+i*4.8))
+        mesh(model,fishBody,color,0,0,0,.13,.11,.30)
+        const tail=mesh(model,fishTail,color,0,0,.31,.13,.24,.10)
+        tail.rotation.x=-Math.PI/2
+        model.scale.setScalar(scale)
+        group.add(model)
+        return model
+      })
+      schools.set(key,fish)
       scene.add(group)
       chunks.set(key,group)
     }
@@ -189,20 +218,21 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
     group.clear()
     items.forEach(({id},i) => {
       const model = kind === 'project'
-        ? at(24 + Math.floor(i/4)*2,[-1.2,1.55,3.9,6.35][i%4]!,5.1+Math.floor(i/4)*.9 + (i%2)*.7)
-        : at(65 + Math.floor(i/4)*1.9,[-1.6,-.3,1,2.35][i%4]!,-.25)
+        ? at(distanceOf('projects')+2+i*2.15,[-1.4,1.45,3.3,5.1][i%4]!,5.2+(i%2)*.75)
+        : at(distanceOf('lantern')-3 + Math.floor(i/4)*1.9,[-1.6,-.3,1,2.35][i%4]!,-.25)
       if (kind === 'project') mesh(model,starGeo,i%2 ? mint : gold,0,0,0,.73,.73,.73)
       else lantern(model,.83)
       model.userData.distance = -model.position.z
       model.userData.offset = model.position.x-riverX(-model.position.z)
       model.userData.height = model.position.y
+      model.userData.label = items[i]?.label
       target(model,{kind,id},kind === 'project' ? 0 : .38,kind === 'project' ? .84 : .64)
       group.add(model)
     })
   }
   let burst: { kind: 'WISH' | 'LAMP'; elapsed: number; distance: number } | undefined
   function play(kind: 'WISH' | 'LAMP') {
-    const distance = kind === 'WISH' ? 52 : 68
+    const distance = distanceOf(kind === 'WISH' ? 'wish' : 'lantern')
     effects.clear()
     if (kind === 'WISH') {
       for (let i = 0; i < 13; i++) mesh(effects,glowGeo,i%2 ? gold : mint,0,0,0,.12,.12,.12)
@@ -215,6 +245,16 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
   }
   function animate(time: number, dt: number, distance: number) {
     terrain(distance)
+    const reachIndex=Math.floor(distance/reach)
+    if (reachIndex!==activeReach) { activeReach=reachIndex; leapStarted=time }
+    for (const [key,fish] of schools) fish.forEach((model,i)=>{
+      const elapsed=time-leapStarted
+      const jump=i===0 && key===activeReach ? Math.max(0,Math.sin(Math.PI*T.MathUtils.clamp((elapsed-.55)/1.3,0,1))) : 0
+      const d=key*reach+4+i*4.2+Math.sin(time*.45+i)*1.4+(i===0?Math.min(2,elapsed)*jump:0)
+      model.position.set(riverX(d)+Math.sin(time*.65+i*2.3)*1.95,-.265+jump*1.02,-d)
+      model.rotation.x=jump*.75*Math.cos(elapsed*2.3)
+      model.rotation.y=Math.sin(time*1.55+i)*.42
+    })
     trees.forEach((crown,i)=> {
       crown.rotation.z = Math.sin(time*1.43+i)*.13
       crown.rotation.x = Math.cos(time*1.07+i)*.06
@@ -227,15 +267,19 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
     }
     const boat = stations.get('timeline')!
     const cycle = (time*.31+4) % 14
-    const voyage = 79 + cycle
+    const voyage = distanceOf('timeline')-5 + cycle
     boat.position.set(riverX(voyage)+.85 + .3*Math.sin(time*.4),-.23+.075*Math.sin(time*1.7),-voyage)
     boat.scale.setScalar(Math.max(.02,Math.min(1,cycle,14-cycle)))
     boat.rotation.z = Math.sin(time*1.38)*.105
     boat.rotation.y = Math.sin(time*.57)*.15
     starGroup.children.forEach((model,i)=>{
+      const drift = (time*.26+i*.39)%9
+      const d = model.userData.distance+drift
+      model.position.x = riverX(d)+model.userData.offset
+      model.position.z = -d
       model.rotation.y = Math.sin(time*.8+i)*.67
       model.position.y = model.userData.height+.22*Math.sin(time*1.6+i)
-      model.scale.setScalar(.92+.15*Math.sin(time*2+i))
+      model.scale.setScalar((.92+.12*Math.sin(time*2+i))*Math.max(.42,Math.min(1,drift+0.42,9.42-drift)))
     })
     publicGroup.children.forEach((model,i)=>{
       const d = model.userData.distance + 2.1*Math.sin(time*.23+i*.22)
@@ -263,7 +307,7 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
   return {pickables,animate,play,projects:(items:readonly RiverObject[])=>replace(starGroup,items,'project'),
     lanterns:(items:readonly RiverObject[])=>replace(publicGroup,items,'lantern'),
     dispose() {
-      for (const geometry of [stoneGeo,leafGeo,cube,post,glowGeo,lampShade,lampBase,roof,heart,starGeo,pickGeo]) geometry.dispose()
-      for (const material of [land,wood,violet,rock,...foliage,gold,rose,mint,paper,cream,pickMat]) material.dispose()
+      for (const geometry of [stoneGeo,leafGeo,cube,post,glowGeo,lampShade,lampBase,roof,heart,starGeo,pickGeo,fishBody,fishTail]) geometry.dispose()
+      for (const material of [land,wood,violet,rock,...foliage,gold,rose,mint,paper,cream,pickMat,...fishColors]) material.dispose()
     }}
 }

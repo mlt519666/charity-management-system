@@ -299,8 +299,8 @@ public class LocalApi {
     }
 
     @PostMapping("/api/v1/plaza/enter")
-    Map<String,Long> enterPlaza(HttpServletRequest request) {
-        return operations.enter(sessions.require(request,"user"));
+    Map<String,Object> enterPlaza(@RequestBody(required=false) LocalOperations.RiverInput input,HttpServletRequest request) {
+        return operations.enter(sessions.require(request,"user"),input);
     }
 
     @PostMapping("/api/v1/plaza/leave")

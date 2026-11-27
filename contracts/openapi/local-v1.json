@@ -3053,7 +3053,7 @@
     "/api/v1/plaza/enter": {
       "post": {
         "operationId": "enterPlaza",
-        "summary": "刷新本人广场在线状态",
+        "summary": "刷新河岸位置并取得附近公开小猪，可向附近玩家发送互动",
         "tags": [
           "广场"
         ],
@@ -3068,7 +3068,69 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Online"
+                  "type": "object",
+                  "required": [
+                    "online",
+                    "peers"
+                  ],
+                  "properties": {
+                    "online": {
+                      "type": "integer"
+                    },
+                    "peers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "nickname",
+                          "points",
+                          "distance",
+                          "offset",
+                          "interactive"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "nickname": {
+                            "type": "string"
+                          },
+                          "points": {
+                            "type": "integer"
+                          },
+                          "distance": {
+                            "type": "number"
+                          },
+                          "offset": {
+                            "type": "number"
+                          },
+                          "interactive": {
+                            "type": "boolean"
+                          },
+                          "gesture": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "NUDGE",
+                              "HOP",
+                              null
+                            ]
+                          },
+                          "gestureAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -3119,6 +3181,43 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "distance",
+                  "offset"
+                ],
+                "properties": {
+                  "distance": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000
+                  },
+                  "offset": {
+                    "type": "number",
+                    "minimum": 3.9,
+                    "maximum": 9.2
+                  },
+                  "target": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "gesture": {
+                    "type": "string",
+                    "enum": [
+                      "NUDGE",
+                      "HOP"
+                    ]
+                  }
                 }
               }
             }

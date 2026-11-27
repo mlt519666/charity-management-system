@@ -6,7 +6,7 @@ import ProjectDisclosure from './ProjectDisclosure.vue'
 import Community from './Community.vue'
 import LocalLogin from './LocalLogin.vue'
 import RiverHero from './RiverHero.vue'
-import { pigStage, riverStations, riverStop, type RiverStop, type RiverTarget } from './riverStations'
+import { pigStage, riverStations, riverStop, type RiverPeer, type RiverStop, type RiverTarget } from './riverStations'
 import './game.css'
 
 const projects = ref<Project[]>([])
@@ -20,7 +20,13 @@ const message = ref('')
 const failure = ref('')
 const busy = ref(false)
 const stop = ref(riverStop(location.hash))
-const panel = ref<RiverStop | 'project' | 'login'>()
+const panel = ref<RiverStop | 'project' | 'login' | 'peer'>()
+const river = ref<InstanceType<typeof RiverHero>>()
+const peers = ref<RiverPeer[]>([])
+const peerId = ref('')
+const selectedPeer = computed(() => peers.value.find(peer=>peer.id===peerId.value))
+let presenceTimer:number|undefined
+let pinging=false
 const chosenProject = ref('')
 const chosenLantern = ref('')
 const publicPosts = ref<PlazaPost[]>([])
@@ -80,6 +86,9 @@ function open(target: RiverTarget) {
     if (target.id !== stop.value) visit(target.id)
     chosenLantern.value = ''
     panel.value = target.id
+  } else if (target.kind === 'peer') {
+    peerId.value=target.id
+    panel.value='peer'
   } else if (target.kind === 'project') {
     if (stop.value !== 'projects') visit('projects')
     chosenProject.value = target.id
@@ -94,11 +103,36 @@ async function refreshPlaza() {
   try { publicPosts.value = (await api<Plaza>('/plaza')).posts }
   catch (problem) { failure.value = errorMessage(problem) }
 }
+async function updatePresence(gesture?:RiverPeer['gesture']) {
+  if (!signedIn.value || !userProfile.value?.plazaVisible || (document.hidden && !gesture)) return
+  const location = river.value?.location()
+  if (!location || (pinging && !gesture)) return
+  const profile=userProfile.value, target=peerId.value
+  if (!gesture) pinging=true
+  try {
+    const result=await post<{peers:RiverPeer[]}>('/plaza/enter',{
+      ...location,...(gesture?{target,gesture}:{}),
+    })
+    if (signedIn.value && userProfile.value===profile) peers.value=result.peers
+    if (gesture) {
+      river.value?.perform(gesture,target)
+      message.value=gesture==='HOP'?'一起跳了一下！':'小猪碰了碰鼻尖。'
+    }
+  } catch (problem) {
+    if (gesture) failure.value=errorMessage(problem)
+  } finally { if (!gesture) pinging=false }
+}
+function syncPrivacy(profile:Privacy) {
+  userProfile.value=profile
+  if (!profile.plazaVisible) peers.value=[]
+  else void updatePresence()
+}
 function releasePost(kind: 'WISH' | 'LAMP', isPublic: boolean) {
   panel.value = undefined
   effect.value = { kind, isPublic }
 }
 onMounted(() => {
+  presenceTimer=window.setInterval(()=>void updatePresence(),1900)
   window.addEventListener('hashchange', syncStop)
   syncStop()
   void run(async () => {
@@ -110,14 +144,17 @@ onMounted(() => {
   })
 })
 onUnmounted(() => {
+  window.clearInterval(presenceTimer)
   window.removeEventListener('hashchange', syncStop)
   window.clearTimeout(mealTimer)
 })
 function leave() {
   return run(async () => {
+    if (userProfile.value?.plazaVisible) await post('/plaza/leave')
     await post('/me/logout')
     signedIn.value = false
     userProfile.value = undefined
+    peers.value=[]
     pig.value = undefined
     meal.value = undefined
     feeding.value = false
@@ -172,7 +209,7 @@ function progress(project: Project): number {
       <button v-if="!signedIn" class="secondary" type="button" @click="panel = 'login'">登录</button>
     </nav>
     <div class="river-layout river-explore">
-      <RiverHero :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns"
+      <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="peers"
         :effect="effect" @open="open" @feed="feed" />
       <main :class="{ 'river-sheet-open': panel }">
         <div v-if="!panel" class="river-guide">
@@ -186,6 +223,21 @@ function progress(project: Project): number {
         </div>
         <p v-if="failure" class="error" role="alert">{{ failure }}</p>
         <p v-if="message && panel" class="notice" role="status">{{ message }}</p>
+        <div v-if="!panel && peers.length" class="river-guide river-companions">
+          <button v-for="peer in peers.filter(item=>Math.abs(item.distance-(river?.location()?.distance ?? 4))<9)"
+            :key="peer.id" class="secondary" type="button" @click="open({kind:'peer',id:peer.id})">{{ peer.nickname }}</button>
+        </div>
+        <section v-if="panel === 'peer'" class="card">
+          <template v-if="selectedPeer">
+            <h2>{{ selectedPeer.nickname }}</h2><p>{{ pigStage(selectedPeer.points).name }} · {{ selectedPeer.points }} 点成长值</p>
+            <div class="action">
+              <button :disabled="!userProfile?.interactionAllowed || !selectedPeer.interactive" @click="updatePresence('NUDGE')">碰碰鼻尖</button>
+              <button class="secondary" :disabled="!userProfile?.interactionAllowed || !selectedPeer.interactive" @click="updatePresence('HOP')">一起跳</button>
+            </div>
+            <p v-if="!userProfile?.interactionAllowed || !selectedPeer.interactive" class="muted">双方开启互动后可以打招呼。</p>
+          </template>
+          <p v-else>这只小猪已经走远了。</p>
+        </section>
         <LocalLogin v-if="panel === 'login' && !signedIn" @entered="run(enter)" />
         <section v-if="panel === 'home'" id="home" class="card tint" aria-label="小猪家园">
           <div class="eyebrow">薄荷码头</div>
@@ -268,7 +320,7 @@ function progress(project: Project): number {
       <Community :signed-in="signedIn" :panel="panel" :projects="projects" :timeline="timeline"
         :public-posts="publicPosts" :lantern-id="chosenLantern"
         @refresh-public="refreshPlaza" @released="releasePost" @open="id => open({kind:'station',id})"
-        @open-lantern="id => open({kind:'lantern',id})" />
+        @open-lantern="id => open({kind:'lantern',id})" @privacy-changed="syncPrivacy" />
     </main>
     </div>
   </div>
