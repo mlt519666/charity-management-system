@@ -6,7 +6,9 @@
 
 完整 Java + MySQL 版本已部署到 Ubuntu 22.04、2 核、4 GiB 的 ECS。服务位于 /opt/link-charity，使用独立的 link-charity 容器项目和数据卷。现有服务器应用与数据库分别运行。
 
-预设访问入口为 http://8.134.14.88/、http://8.134.14.88/org/ 和 http://8.134.14.88/admin/。目前服务器内部健康检查和完整业务回归已通过，公网入口仍等待安全组放行 TCP 80 后进行外部验证。
+完整后端的临时 HTTPS 入口为 [用户端](https://d0e2b4e2b74eda.app.lhr.life/)、[组织方](https://d0e2b4e2b74eda.app.lhr.life/org/) 和 [平台后台](https://d0e2b4e2b74eda.app.lhr.life/admin/)。页面已从外网验证返回 HTTP 200。三个端共用云端 Java 与 MySQL 服务，数据库保存到 ECS 独立数据卷。
+
+公网 IP 的 TCP 80 访问仍有云侧链路问题，暂时使用云服务器主动建立的 localhost.run HTTPS 隧道。隧道由 link-charity-tunnel systemd 服务保持运行并在断线后重连，配套 link-charity-public-proxy 容器只监听服务器环回地址，校验同源请求后转发至应用。此入口无需本机电脑开机。免费隧道域名可能轮换，重连后应从 /opt/link-charity/tunnel.log 获取新地址并更新分享链接。长期固定域名需另行配置。
 
 MySQL 8.4 内存上限 640 MiB，Java 21 容器上限 896 MiB，网页网关上限 64 MiB。数据库连接由独立随机凭据保护，凭据仅保存在服务器 /opt/link-charity/.env。数据库没有新增公网端口。容器配置为故障和服务器重启后自动启动。
 
