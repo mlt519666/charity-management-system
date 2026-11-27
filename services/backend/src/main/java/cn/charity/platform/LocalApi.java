@@ -144,11 +144,7 @@ public class LocalApi {
     @PostMapping("/api/v1/demo/channel/handoffs/{id}/payment")
     ResponseEntity<ChannelInbox.Accepted> mockPayment(@PathVariable UUID id, @RequestBody AmountInput input,
                                                        HttpServletRequest request) {
-        var handoff = donations.ownedHandoff(sessions.require(request,"user"),id);
-        if (OffsetDateTime.now().isAfter(handoff.expiresAt()) && donations.result(
-            sessions.require(request,"user"),id).donation() == null) {
-            throw ApiException.conflict("HANDOFF_EXPIRED","跳转已过期，请回到项目重试");
-        }
+        donations.ensurePaymentAllowed(sessions.require(request,"user"),id);
         return accepted(channel.payment(id,input.amountFen()));
     }
 

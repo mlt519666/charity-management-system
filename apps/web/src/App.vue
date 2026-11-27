@@ -5,6 +5,8 @@ import type { Handoff, Pig, Privacy, Project, Receipt } from '../../shared/api'
 import ProjectDisclosure from './ProjectDisclosure.vue'
 import Community from './Community.vue'
 import LocalLogin from './LocalLogin.vue'
+import RiverHero from './RiverHero.vue'
+import './game.css'
 
 const projects = ref<Project[]>([])
 const timeline = ref<Receipt[]>([])
@@ -16,6 +18,7 @@ const userProfile = ref<Privacy>()
 const message = ref('')
 const failure = ref('')
 const busy = ref(false)
+const feedAnimation = ref(0)
 const highlighted = computed(() => projects.value.filter(project =>
   project.category !== 'MERIT_BOX' && (project.title + project.summary + project.organization)
     .toLowerCase().includes(projectFilter.value.trim().toLowerCase())))
@@ -78,6 +81,7 @@ function feed() {
   return run(async () => {
     const result = await post<Pig>('/me/pig/feed', undefined, crypto.randomUUID())
     if (pig.value) pig.value = { ...pig.value, balance: result.balance, points: result.points }
+    feedAnimation.value++
     message.value = '喂养完成，小猪成长值已更新。'
   })
 }
@@ -87,23 +91,20 @@ function progress(project: Project): number {
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell game-shell">
     <header>
-      <a class="brand" href="/">青禾公益 · 本地演示</a>
+      <a class="brand game-brand" href="/"><span aria-hidden="true">✦</span>青禾公益</a>
       <nav aria-label="用户端导航"><a href="#projects">公益项目</a><a href="#home">小猪家园</a><a href="#plaza">广场</a><a href="#timeline">捐赠记录</a><a href="#receipts">票据</a><a :href="orgUrl">组织方</a><a :href="adminUrl">平台后台</a></nav>
     </header>
     <main>
-      <section class="hero">
-        <div class="eyebrow">慈善公益管理系统</div>
-        <h1>参与公益，查看每笔善款</h1>
-        <p class="muted">这里使用演示项目和模拟渠道。所有金额均为测试数据。</p>
-      </section>
+      <RiverHero :fed="feedAnimation" />
       <p v-if="failure" class="error" role="alert">{{ failure }}</p>
       <p v-if="message" class="notice" role="status">{{ message }}</p>
       <LocalLogin v-if="!signedIn" @entered="run(enter)" />
       <div class="grid">
         <section id="projects" aria-label="公益项目">
           <div class="card">
+            <h2>公益项目</h2>
             <label class="field">搜索公益项目<input v-model="projectFilter" type="search" placeholder="按项目名称或组织搜索"></label>
             <p v-if="highlighted.length === 0" class="muted">{{ busy ? '正在加载…' : '暂无符合条件的项目' }}</p>
           </div>
@@ -115,9 +116,10 @@ function progress(project: Project): number {
             <p v-if="project.unitFen" class="small muted">每份 {{ money(project.unitFen) }} · 剩余 {{ project.remainingUnits }} / {{ project.totalUnits }} 份</p>
             <progress :value="progress(project)" max="100" :aria-label="project.title + '募集进度'" />
             <ProjectDisclosure :project-id="project.id" />
-            <template v-if="userProfile?.ageBand === 'ADULT'">
+            <p v-if="!project.donationOpen" class="small muted project-closed" role="status">{{ project.status === 'CLOSED' ? '项目已结束，模拟捐赠已关闭。' : '项目当前未开放模拟捐赠。' }}</p>
+            <template v-else-if="userProfile?.ageBand === 'ADULT'">
               <label class="check small"><input :checked="consentedProject === project.id" type="checkbox" @change="consentedProject = consentedProject === project.id ? '' : project.id"> 同意将本次模拟捐赠同步至我的记录</label>
-              <button :disabled="busy || consentedProject !== project.id || !project.donationOpen" @click="startDonation(project)">前往模拟渠道</button>
+              <button :disabled="busy || consentedProject !== project.id" @click="startDonation(project)">前往模拟渠道</button>
             </template>
             <a v-else-if="!signedIn" href="#login">登录后参与模拟捐赠</a>
           </article>
@@ -125,7 +127,7 @@ function progress(project: Project): number {
         <section id="home" class="card tint" aria-label="小猪家园">
           <div class="eyebrow">小猪家园</div>
           <h2>我的粉色小猪</h2>
-          <p aria-hidden="true" style="font-size: 3rem">🐷</p>
+          <p v-if="!pig" class="muted">在星河里可以和小猪散步。登录后还可以领取饲料和喂养。</p>
           <p v-if="pig" class="metric">{{ pig.points }} 点成长值</p>
           <p v-if="pig" class="muted">{{ pig.points >= 100 ? '公益伙伴' : pig.points >= 30 ? '成长小猪' : '新手小猪' }} · 饲料 {{ pig.balance }} 份</p>
           <div class="action"><button :disabled="busy || !pig" @click="heart">投递免费爱心</button>

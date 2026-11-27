@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { api, ApiError, errorMessage, money, post, statusName } from '../../shared/api'
 import type { Result } from '../../shared/api'
+import './game.css'
 
 const handoff = new URLSearchParams(window.location.search).get('handoff')
 const result = ref<Result>()
@@ -102,7 +103,7 @@ function sendRefund(full: boolean) {
 </script>
 
 <template>
-  <div class="shell narrow">
+  <div class="shell narrow game-channel">
     <header><strong class="brand">模拟捐赠渠道</strong><a href="/">返回公益服务</a></header>
     <main>
       <section class="hero">

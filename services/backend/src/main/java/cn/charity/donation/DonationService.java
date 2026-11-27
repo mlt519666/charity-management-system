@@ -18,14 +18,15 @@ public class DonationService {
     public DonationService(JdbcClient db) { this.db = db; }
 
     public record Handoff(UUID id, UUID projectId, UUID channelProjectId, UUID consentId, OffsetDateTime expiresAt,
-                          String projectTitle, String unitFen) {}
+                          String projectTitle, String unitFen, boolean acceptsPayment) {}
     public record HandoffView(UUID handoffId, String url, OffsetDateTime expiresAt) {}
     public record Receipt(UUID id, UUID handoffId, UUID projectId, String title, String status,
                           String paidFen, String refundedFen, String netFen, OffsetDateTime paidAt) {}
     public record Result(String status, Receipt donation, String projectTitle, String unitFen) {}
 
     private static final String HANDOFF_SELECT = """
-        SELECT h.id,c.project_id,h.channel_project_id,h.consent_id,h.expires_at,v.title project_title,v.unit_fen
+        SELECT h.id,c.project_id,h.channel_project_id,h.consent_id,h.expires_at,v.title project_title,v.unit_fen,
+               (p.fundraise_status='OPEN' AND NOW(6)>=v.starts_at AND NOW(6)<v.ends_at) accepts_payment
         FROM channel_handoff h JOIN channel_project c ON c.id=h.channel_project_id
         JOIN project p ON p.id=c.project_id
         JOIN project_version v ON v.project_id=p.id AND v.revision=p.published_revision
@@ -115,11 +116,25 @@ public class DonationService {
             Receipt receipt=donation.get();
             return new Result(receipt.status(),receipt,context.projectTitle(),context.unitFen());
         }
+        if (!context.acceptsPayment() || OffsetDateTime.now().isAfter(context.expiresAt())) {
+            return new Result("FAILED",null,context.projectTitle(),context.unitFen());
+        }
         String state=db.sql("""
             SELECT status FROM channel_event WHERE channel_code='MOCK' AND event_ref=:ref
             """).param("ref","pay-"+handoff).query(String.class).optional().orElse("RECEIVED");
         return new Result(List.of("CONFLICT","FAILED").contains(state)?"FAILED":"PENDING",
             null,context.projectTitle(),context.unitFen());
+    }
+
+    public void ensurePaymentAllowed(UUID user, UUID id) {
+        Handoff handoff=ownedHandoff(user,id);
+        boolean expired=OffsetDateTime.now().isAfter(handoff.expiresAt());
+        if (!expired && handoff.acceptsPayment()) return;
+        var confirmed=db.sql("SELECT id FROM donation WHERE source_handoff_id=:id")
+            .param("id",id.toString()).query(UUID.class).optional();
+        if (confirmed.isPresent()) return;
+        if (!handoff.acceptsPayment()) throw ApiException.conflict("PROJECT_NOT_OPEN","项目已停止募集，不能继续支付");
+        throw ApiException.conflict("HANDOFF_EXPIRED","跳转已过期，请回到项目重试");
     }
 
     public Receipt receipt(UUID user, UUID donation) {

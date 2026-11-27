@@ -29,7 +29,7 @@ public class ChannelWorker {
     record Inbound(String payload, OffsetDateTime receivedAt) {}
     record Link(UUID userId, UUID channelProjectId, String projectId, OffsetDateTime expiresAt, boolean syncAllowed) {}
     record Paid(UUID id, long paidFen, long refundedFen) {}
-    record Funding(long unitFen, long targetFen) {}
+    record Funding(Long unitFen, long targetFen, boolean acceptsPayment) {}
 
     @Scheduled(fixedDelay = 350)
     public void drain() {
@@ -79,20 +79,23 @@ public class ChannelWorker {
             """).param("id",event.handoffId().toString()).query(Link.class).optional();
         if (candidate.isEmpty()) return "CONFLICT";
         Link link = candidate.get();
-        var funding = db.sql("""
-            SELECT v.unit_fen,v.target_fen FROM project p JOIN project_version v
+        Funding funding = db.sql("""
+            SELECT v.unit_fen,v.target_fen,
+                   (p.fundraise_status='OPEN' AND :received>=v.starts_at AND :received<v.ends_at) accepts_payment
+            FROM project p JOIN project_version v
             ON v.project_id=p.id AND v.revision=p.published_revision
-            WHERE p.id=:id AND v.funding_mode='UNIT' FOR UPDATE OF p
-            """).param("id",link.projectId()).query(Funding.class).optional();
+            WHERE p.id=:id FOR UPDATE OF p
+            """).param("id",link.projectId()).param("received",receivedAt.toLocalDateTime())
+            .query(Funding.class).single();
         var payment = db.sql("""
             SELECT id,paid_fen,refunded_fen FROM donation WHERE source_handoff_id=:id FOR UPDATE
             """).param("id",event.handoffId().toString()).query(Paid.class).optional();
         long amount = event.amount();
-        if (funding.isPresent() && amount % funding.get().unitFen() != 0) return "CONFLICT";
+        if (funding.unitFen() != null && amount % funding.unitFen() != 0) return "CONFLICT";
         if ("PAY".equals(event.kind())) {
             if (payment.isPresent()) return payment.get().paidFen() == amount ? "APPLIED" : "CONFLICT";
-            if (receivedAt.isAfter(link.expiresAt())) return "CONFLICT";
-            if (funding.isPresent() && !available(link.projectId(),funding.get().targetFen(),amount)) return "CONFLICT";
+            if (!funding.acceptsPayment() || receivedAt.isAfter(link.expiresAt())) return "CONFLICT";
+            if (funding.unitFen() != null && !available(link.projectId(),funding.targetFen(),amount)) return "CONFLICT";
             UUID donation = UUID.randomUUID();
             db.sql("""
                 INSERT INTO donation (id,channel_project_id,channel_code,provider_txn,source_handoff_id,user_id,paid_fen,paid_at)

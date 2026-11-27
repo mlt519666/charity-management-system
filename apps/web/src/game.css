@@ -1,0 +1,45 @@
+body:has(.game-shell),body:has(.game-channel){
+  color-scheme:dark;
+  background:radial-gradient(ellipse at 75% 0%,#262341 0%,transparent 42rem),#111426;
+  color:#eeedf7;
+}
+.game-shell,.game-channel{
+  --game-line:#3e4863;
+  --game-muted:#b8c1d6;
+  --game-mint:#a2f0d1;
+  color:#eeedf7;
+}
+.game-shell{max-width:1330px;padding-inline:clamp(.85rem,3vw,2rem)}
+.game-shell header,.game-channel header{border-color:#343b58}
+.game-shell header nav{gap:.55rem 1rem}
+.game-shell header a,.game-channel header a{text-decoration:none}
+.game-shell header a:hover,.game-channel header a:hover{text-decoration:underline}
+.game-shell .game-brand{display:inline-flex;align-items:center;gap:.6rem;color:#fff0e9;font-weight:850}
+.game-brand span{display:grid;place-items:center;width:32px;height:32px;border:1px solid #776483;border-radius:10px;color:#ffd090;background:#362b46}
+.game-shell a,.game-channel a{color:var(--game-mint)}
+.game-shell .river-copy .river-primary{color:#173749}
+.game-shell .river-copy .river-secondary,.game-channel .brand{color:#f2effb}
+.game-shell .card,.game-channel .card{background:#1e233b;border-color:var(--game-line);box-shadow:0 8px 25px #090d1b35}
+.game-shell .card.tint{background:linear-gradient(135deg,#242c46,#243642)}
+.game-shell .grid{align-items:start}
+.game-shell .muted,.game-channel .muted{color:var(--game-muted)}
+.game-shell .eyebrow,.game-channel .eyebrow{color:#abd6cc;letter-spacing:.055em}
+.game-shell .tag,.game-channel .tag{color:#aff3d9;background:#304b53;border:1px solid #54766d}
+.game-shell .metric,.game-channel .metric{color:#ffcfbf}
+.game-shell .field{color:#e8e6f5}
+.game-shell .field input,.game-shell .field textarea,.game-shell .field select,.game-channel input.amount{
+  color:#f3f0fa;background:#171d31;border-color:#556080;
+}
+.game-shell button,.game-channel button{background:var(--game-mint);color:#182f40}
+.game-shell button:hover:not(:disabled),.game-channel button:hover:not(:disabled){background:#c2ffe9;color:#182f40}
+.game-shell button.secondary,.game-channel button.secondary{background:#353e5b;color:#edf2ff}
+.game-shell button.secondary:hover:not(:disabled),.game-channel button.secondary:hover:not(:disabled){background:#455477;color:#fff}
+.game-shell .notice,.game-channel .notice{background:#343450;color:#eafbf3;border:1px solid #556984}
+.game-shell .error,.game-channel .error{background:#542d43;color:#ffe2e9;border:1px solid #94647e}
+.game-shell :focus-visible,.game-channel :focus-visible{outline-color:#ffd293}
+.game-shell progress{accent-color:#95e1c0}
+.game-shell .record,.game-shell li.entry{border-color:#424961}
+.game-shell :where(.disclosure){border-color:#434b65}
+.game-shell .disclosure summary{color:var(--game-mint)}
+.game-shell .disclosure dd{color:var(--game-muted)}
+.project-closed{margin-top:.5rem;margin-bottom:0}
