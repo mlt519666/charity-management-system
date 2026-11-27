@@ -127,8 +127,8 @@ onMounted(() => run(async () => {
     <WorkbenchSky />
     <header><strong class="brand">组织工作台 · 本地演示</strong><a :href="userUrl">用户端</a></header>
     <main>
-      <section class="hero"><div class="eyebrow">青禾社区公益中心</div><h1>项目管理</h1>
-        <nav class="star-planks" aria-label="组织端导航"><a href="#fundraising">募集看板</a><a href="#draft">项目草稿</a><a href="#qualifications">机构认证</a><a href="#updates">进展与结项</a></nav>
+      <section class="hero"><h1><span>LINK</span>公益中心项目管理</h1>
+        <nav class="star-planks" aria-label="组织端导航"><a href="#fundraising"><span>募集看板</span></a><a href="#draft"><span>项目草稿</span></a><a href="#qualifications"><span>机构认证</span></a><a href="#updates"><span>进展与结项</span></a></nav>
       </section>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="message" class="notice" role="status">{{ message }}</p>

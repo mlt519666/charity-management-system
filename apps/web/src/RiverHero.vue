@@ -163,7 +163,7 @@ onUnmounted(() => {
         :style="{left:hint.x+'px',top:hint.y+'px'}">{{ hint.label }}</span>
       <div class="river-place">
         <span aria-hidden="true">{{ station?.icon }}</span>
-        <div><span>青禾星河</span><strong>{{ station?.landmark }}</strong></div>
+        <div><span>LINK星河</span><strong>{{ station?.landmark }}</strong></div>
       </div>
       <p v-if="activity" class="river-reaction" role="status">{{ activity }}</p>
       <p v-else-if="loaded && !unavailable" class="river-tip">点河岸走动 · 点小猪互动</p>

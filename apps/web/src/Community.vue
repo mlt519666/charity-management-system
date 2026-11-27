@@ -95,7 +95,7 @@ function request(record: Receipt) {
 }
 
 function download(title: string,id: string,amount: string,time: string,kind: string) {
-  const body = ['青禾公益 · ' + kind + '（模拟）', '编号 ' + id, '项目 ' + title, '净额 ' + money(amount),
+  const body = ['LINK公益 · ' + kind + '（模拟）', '编号 ' + id, '项目 ' + title, '净额 ' + money(amount),
     '日期 ' + chinaDateTime(time), '此文件用于本地测试展示。'].join('\n')
   const url = URL.createObjectURL(new Blob(['\uFEFF',body], {type:'text/plain;charset=utf-8'}))
   const link = document.createElement('a')

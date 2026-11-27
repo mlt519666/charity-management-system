@@ -7,7 +7,17 @@ settings:
 importers:
 
   .:
+    dependencies:
+      three:
+        specifier: 0.183.2
+        version: 0.183.2
+      vue:
+        specifier: 3.5.26
+        version: 3.5.26(typescript@5.9.3)
     devDependencies:
+      '@types/three':
+        specifier: 0.183.1
+        version: 0.183.1
       '@apidevtools/swagger-parser':
         specifier: 12.1.0
         version: 12.1.0(openapi-types@12.1.3)

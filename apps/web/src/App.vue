@@ -250,7 +250,7 @@ function progress(project: Project): number {
 <template>
   <div class="shell game-shell">
     <header>
-      <a class="brand game-brand" href="/"><span aria-hidden="true">✦</span>青禾公益</a>
+      <a class="brand game-brand" href="/"><span aria-hidden="true">✦</span>LINK公益</a>
       <nav aria-label="后台入口"><a :href="orgUrl">组织方</a><a :href="adminUrl">平台后台</a></nav>
     </header>
     <nav class="river-map" aria-label="沿河站点">
@@ -388,9 +388,9 @@ function progress(project: Project): number {
         <ProjectDisclosure :project-id="meritBox.id" />
         <template v-if="userProfile?.ageBand === 'ADULT'">
           <label class="check small"><input :checked="consentedProject === meritBox.id" type="checkbox" @change="consentedProject = consentedProject === meritBox.id ? '' : meritBox.id"> 同意将本次模拟捐赠同步至我的记录</label>
-          <button :disabled="busy || consentedProject !== meritBox.id || !meritBox.donationOpen" @click="startDonation(meritBox)">前往模拟功德箱</button>
+          <button :disabled="busy || consentedProject !== meritBox.id || !meritBox.donationOpen" @click="startDonation(meritBox)">前往模拟爱心箱</button>
         </template>
-        <a v-else-if="!signedIn" href="#login">登录后体验功德箱</a>
+        <a v-else-if="!signedIn" href="#login">登录后体验爱心箱</a>
         </template>
         <p v-else class="muted">{{ busy ? '正在加载…' : '爱心箱暂未开放。' }}</p>
       </section>

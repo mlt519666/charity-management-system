@@ -6,7 +6,7 @@ const prefix = '/api/v1'
 const signingKey = process.env.CHARITY_MOCK_SIGNING_KEY ?? 'local-demo-channel-key-v1'
 
 if (process.env.CHARITY_CHECK_PAGES === '1') {
-  for (const [path,title] of [['/','青禾公益'],['/channel','青禾公益'],['/org/','组织工作台'],['/admin/','平台工作台']]) {
+  for (const [path,title] of [['/','LINK公益'],['/channel','LINK公益'],['/org/','LINK公益中心项目管理'],['/admin/','LINK公益平台管理']]) {
     const response = await fetch(base + path)
     assert.equal(response.status,200,path)
     const html = await response.text()
@@ -73,6 +73,9 @@ await reviewer(prefix + '/admin/ledger', 403)
 await auditor(prefix + '/admin/reports/export', 403)
 await user(prefix + '/admin/dashboard', 403)
 const project = (await user(prefix + '/projects', 200)).find(row => row.donationOpen)
+const loveBox = (await guest(prefix + '/projects',200)).find(row=>row.category==='MERIT_BOX')
+assert.equal(loveBox.title,'爱心箱')
+assert.equal((await guest(prefix+'/projects/'+loveBox.id,200)).title,'爱心箱')
 assert.ok(project)
 const outside = '30000000-0000-4000-8000-000000000002'
 const disclosure = await guest(prefix + '/projects/' + project.id, 200)
