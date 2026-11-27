@@ -29,17 +29,26 @@ function toFen(yuan: string): string {
 }
 async function refresh() {
   if (!handoff) throw new Error('缺少渠道关联号，请从公益项目发起')
+  const previousStatus = result.value?.status
   result.value = await api<Result>('/me/handoffs/' + encodeURIComponent(handoff))
   const pending = pendingRefund()
   const donation = result.value.donation
   if (pending && donation && pending.refundedBefore !== donation.refundedFen) {
     sessionStorage.removeItem(refundStorageKey)
+    message.value = donation.netFen === '0'
+      ? '模拟捐赠已全额退款，净额 ¥0.00。'
+      : '退款状态已更新，当前净额 ' + money(donation.netFen) + '。'
+  } else if (previousStatus === 'PENDING' && result.value.status === 'CONFIRMED' && donation) {
+    message.value = '模拟捐赠已确认，金额 ' + money(donation.paidFen) + '。'
+  } else if (result.value.status === 'FAILED') {
+    message.value = ''
   }
 }
 async function run(action: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
   failure.value = ''
+  message.value = ''
   try { await action() } catch (error) { failure.value = errorMessage(error) }
   finally { busy.value = false }
 }
@@ -51,7 +60,7 @@ async function waitFor(check: (value: Result) => boolean) {
     if (result.value && check(result.value)) return
     await new Promise(resolve => setTimeout(resolve, 300))
   }
-  message.value = '事件已接收，可以稍后刷新查看结果。'
+  message.value = '渠道已接收，仍在确认。可稍后刷新查看结果。'
 }
 function pay() {
   return run(async () => {
@@ -96,7 +105,10 @@ function sendRefund(full: boolean) {
   <div class="shell narrow">
     <header><strong class="brand">模拟捐赠渠道</strong><a href="/">返回公益服务</a></header>
     <main>
-      <section class="hero"><h1>确认模拟捐赠</h1><p class="muted">本页面不会发起扣款。</p></section>
+      <section class="hero">
+        <h1>{{ result && result.status !== 'PENDING' ? '模拟捐赠结果' : '确认模拟捐赠' }}</h1>
+        <p class="muted">本页面不会发起扣款。</p>
+      </section>
       <p v-if="failure" class="error" role="alert">{{ failure }}</p>
       <p v-if="message" class="notice" role="status">{{ message }}</p>
       <form v-if="result?.status === 'PENDING'" class="card stack" @submit.prevent="pay">
