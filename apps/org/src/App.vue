@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrushTitle from '../../shared/BrushTitle.vue'
 import WorkbenchSky from '../../shared/WorkbenchSky.vue'
 import '../../shared/workbench.css'
 import { nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
@@ -127,7 +128,7 @@ onMounted(() => run(async () => {
     <WorkbenchSky />
     <header><strong class="brand">组织工作台 · 本地演示</strong><a :href="userUrl">用户端</a></header>
     <main>
-      <section class="hero"><h1><span>LINK</span>公益中心项目管理</h1>
+      <section class="hero"><BrushTitle title="LINK公益中心项目管理" />
         <nav class="star-planks" aria-label="组织端导航"><a href="#fundraising"><span>募集看板</span></a><a href="#draft"><span>项目草稿</span></a><a href="#qualifications"><span>机构认证</span></a><a href="#updates"><span>进展与结项</span></a></nav>
       </section>
       <p v-if="error" class="error" role="alert">{{ error }}</p>

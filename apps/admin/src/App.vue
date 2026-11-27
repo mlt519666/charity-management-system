@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrushTitle from '../../shared/BrushTitle.vue'
 import WorkbenchSky from '../../shared/WorkbenchSky.vue'
 import '../../shared/workbench.css'
 import { computed, nextTick, onMounted, ref } from 'vue'
@@ -142,7 +143,7 @@ onMounted(assumeRole)
     <WorkbenchSky />
     <header><strong class="brand">平台工作台 · 本地演示</strong><a :href="userUrl">用户端</a></header>
     <main>
-      <section class="hero"><h1><span>LINK</span>公益平台管理</h1>
+      <section class="hero"><BrushTitle title="LINK公益平台管理" />
         <form class="horizontal short-form" @submit.prevent="assumeRole">
           <label class="field">演示身份<select v-model="demoRole"><option value="admin">系统管理员</option><option value="reviewer">运营审核</option><option value="finance">财务</option><option value="auditor">审计只读</option></select></label>
           <button class="secondary" :disabled="loading">切换身份</button>

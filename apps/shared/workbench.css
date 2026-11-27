@@ -16,7 +16,11 @@ body:has(.star-workbench){background:#11182a;color:#e6edf7;color-scheme:dark}
   transform:skewX(-5deg);-webkit-text-stroke:.65px currentColor;
   filter:drop-shadow(0 0 24px #95c7f66b);
 }
-.star-workbench .hero h1 span{font-family:Georgia,"Times New Roman",serif;font-style:italic;letter-spacing:-.05em;margin-right:.14em}
+.star-workbench .hero .brush-title{width:min(100%,1100px);transform:none}
+.brush-title canvas{display:none}
+.brush-title.is-painted canvas{display:block;width:100%;height:auto}
+.brush-title.is-painted span{display:none}
+.star-workbench:has(.short-form) .brush-title{width:min(100%,960px)}
 @supports(background-clip:text){
   .star-workbench .hero h1{
     background:linear-gradient(108deg,#f0f2ff 15%,#cde5fc 32%,#fffdf2 48%,#a8d9fc 52%,#f2ebff 73%);
@@ -62,7 +66,7 @@ body:has(.star-workbench){background:#11182a;color:#e6edf7;color-scheme:dark}
 .star-workbench .star-planks > :is(a,button){
   --fall:clamp(3.75rem,9vh,5.6rem);
   position:relative;display:grid;place-items:center;text-decoration:none;
-  width:clamp(3.75rem,6.8vw,5.6rem);height:clamp(9.9rem,23vh,14rem);padding:0;
+  width:clamp(3.75rem,6.8vw,5.6rem);height:clamp(14rem,31vh,16rem);padding:.9rem 0;
   border:1px solid #e0f2ffab;border-radius:24px 24px 32px 32px;
   background:repeating-linear-gradient(105deg,#eff8ff00 0 9px,#eff8ff20 10px,#eff8ff00 14px),
     linear-gradient(155deg,#ffffffee,#d8eaffdf 53%,#acaedcdc);
@@ -103,10 +107,12 @@ body:has(.star-workbench){background:#11182a;color:#e6edf7;color-scheme:dark}
 .star-workbench :focus-visible{outline-color:#ffcf84}
 .star-workbench .workbench-module{scroll-margin-top:1rem}
 @media(max-width:600px){
-  .star-workbench .hero{padding-top:4.8rem}
+  .star-workbench .hero{padding-top:5.7rem}
   .star-workbench .hero h1{font-size:clamp(1.35rem,7.2vw,2.7rem)}
-  .star-planks{display:grid;grid-template-columns:repeat(auto-fit,minmax(3.65rem,1fr));row-gap:3.8rem}
-  .star-workbench .star-planks > :is(a,button){--fall:3.1rem;justify-self:center}
+  .star-workbench .workbench-moon{top:3.45rem;right:1.3rem;width:3.05rem}
+  .star-planks{display:grid;grid-template-columns:repeat(auto-fit,minmax(3.65rem,1fr));row-gap:3.7rem;column-gap:.8rem}
+  .star-workbench:has(.short-form) .star-planks{grid-template-columns:repeat(3,minmax(0,1fr));max-width:23rem}
+  .star-workbench .star-planks > :is(a,button){--fall:2.6rem;justify-self:center;height:12.8rem}
 }
 @media(prefers-reduced-motion:reduce){
  .star-workbench .star-planks > :is(a,button),

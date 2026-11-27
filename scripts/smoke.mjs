@@ -74,8 +74,43 @@ await auditor(prefix + '/admin/reports/export', 403)
 await user(prefix + '/admin/dashboard', 403)
 const project = (await user(prefix + '/projects', 200)).find(row => row.donationOpen)
 const loveBox = (await guest(prefix + '/projects',200)).find(row=>row.category==='MERIT_BOX')
+assert.ok(loveBox?.donationOpen, '爱心箱可接受模拟捐赠')
 assert.equal(loveBox.title,'爱心箱')
 assert.equal((await guest(prefix+'/projects/'+loveBox.id,200)).title,'爱心箱')
+
+async function checkLoveBox() {
+  const projectPath = '/projects/' + loveBox.id
+  const orgPath = '/org' + projectPath
+  const readOrgNet = async () => BigInt((await org(prefix + orgPath + '/dashboard',200)).netFen)
+  const originalNet = await readOrgNet()
+  const { consentId } = await post(user, '/me/consents',201)
+  const { handoffId } = await post(user, projectPath + '/channel-handoffs',201,{ consentId },randomUUID())
+  const channelPath = '/demo/channel/handoffs/' + handoffId
+  const read = () => user(prefix + '/me/handoffs/' + handoffId,200)
+  await post(user, channelPath + '/payment',202,{ amountFen:'700' },randomUUID())
+  const paid = await eventually(read, row => row.status === 'CONFIRMED')
+  assert.equal(paid.donation.netFen,'700')
+  assert.equal(await readOrgNet(),originalNet + 700n)
+  assert.ok((await org(prefix + orgPath + '/donors',200))
+    .some(row => row.amountFen === '700' && row.reference.startsWith('捐赠者')))
+
+  await post(user, channelPath + '/refunds',202,{ amountFen:'200' },randomUUID())
+  assert.equal((await eventually(read, row => row.status === 'PARTIALLY_REFUNDED')).donation.netFen,'500')
+  await post(finance, '/admin/donations/' + paid.donation.id + '/refund',202,{ amountFen:'500' },randomUUID())
+  assert.equal((await eventually(read, row => row.status === 'REFUNDED')).donation.netFen,'0')
+  const timeline = (await user(prefix + '/me/timeline',200)).find(row => row.id === paid.donation.id)
+  assert.equal(timeline?.netFen,'0')
+  const entry = (await finance(prefix + '/admin/ledger',200)).find(row => row.id === paid.donation.id)
+  assert.deepEqual([entry?.title,entry?.paidFen,entry?.refundedFen,entry?.netFen],['爱心箱','700','700','0'])
+  assert.equal(await readOrgNet(),originalNet)
+  assert.equal(BigInt((await guest(prefix + projectPath,200)).netFen),originalNet)
+  const reconciliation = await finance(prefix + '/admin/reconciliation',200)
+  assert.equal(reconciliation.differences,0)
+  console.log(`PASS: 爱心箱模拟捐赠 ¥7，用户退款 ¥2，财务退款 ¥5，项目净额 ${originalNet} 分，流水 ${entry.transactionRef}`)
+}
+
+await checkLoveBox()
+if (process.argv.includes('--love-box-only')) process.exit(0)
 assert.ok(project)
 const outside = '30000000-0000-4000-8000-000000000002'
 const disclosure = await guest(prefix + '/projects/' + project.id, 200)

@@ -22,6 +22,18 @@ jobs:
             -v "$PWD:/workspace:ro" -w /workspace \
             -e CHARITY_API_URL=http://127.0.0.1:8088 -e CHARITY_CHECK_PAGES=1 \
             node:24-bookworm-slim node scripts/smoke.mjs
+      - name: Package source and runnable environment
+        run: |
+          mkdir -p dist-release
+          git archive --format=zip --prefix=link-charity/ -o dist-release/link-charity-source-and-compose.zip HEAD
+          docker compose cp app:/app/app.jar dist-release/link-charity.jar
+          cd dist-release
+          sha256sum link-charity-source-and-compose.zip link-charity.jar > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: link-charity-${{ github.sha }}
+          path: dist-release/
+          if-no-files-found: error
       - name: Collect startup logs
         if: failure()
         run: docker compose logs --no-color
