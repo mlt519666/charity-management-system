@@ -1,0 +1,13 @@
+[Unit]
+Description=LINK charity temporary HTTPS sharing
+After=network-online.target docker.service
+Wants=network-online.target
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/opt/link-charity/tunnel-known-hosts -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o ConnectTimeout=15 -T -R 80:127.0.0.1:19088 nokey@localhost.run
+Restart=always
+RestartSec=10
+StandardOutput=append:/opt/link-charity/tunnel.log
+StandardError=append:/opt/link-charity/tunnel.log
+[Install]
+WantedBy=multi-user.target

@@ -8,7 +8,11 @@
 
 完整后端的临时 HTTPS 入口为 [用户端](https://d0e2b4e2b74eda.app.lhr.life/)、[组织方](https://d0e2b4e2b74eda.app.lhr.life/org/) 和 [平台后台](https://d0e2b4e2b74eda.app.lhr.life/admin/)。页面已从外网验证返回 HTTP 200。三个端共用云端 Java 与 MySQL 服务，数据库保存到 ECS 独立数据卷。
 
+2026-11-28 已通过实际 HTTPS 公网入口完成完整自动业务回归，包括三端页面资源、演示身份与权限、送审及双人上架、模拟捐赠与部分和全额退款、票据与对账、进展及结项审核、公示可见性、隐私、内容审核、工单、小猪互动、喂养和衣柜。另从开发电脑经外网验证了用户、组织方和平台的同源登录与数据接口。所有交易为模拟数据。
+
 公网 IP 的 TCP 80 访问仍有云侧链路问题，暂时使用云服务器主动建立的 localhost.run HTTPS 隧道。隧道由 link-charity-tunnel systemd 服务保持运行并在断线后重连，配套 link-charity-public-proxy 容器只监听服务器环回地址，校验同源请求后转发至应用。此入口无需本机电脑开机。免费隧道域名可能轮换，重连后应从 /opt/link-charity/tunnel.log 获取新地址并更新分享链接。长期固定域名需另行配置。
+
+代理实现见 [deploy/public-proxy.mjs](deploy/public-proxy.mjs)，systemd 服务见 [deploy/link-charity-tunnel.service](deploy/link-charity-tunnel.service)。查看运行状态可使用 systemctl status link-charity-tunnel 和 docker ps。关闭分享入口可执行 systemctl stop link-charity-tunnel，应用和数据库继续在服务器保存。
 
 MySQL 8.4 内存上限 640 MiB，Java 21 容器上限 896 MiB，网页网关上限 64 MiB。数据库连接由独立随机凭据保护，凭据仅保存在服务器 /opt/link-charity/.env。数据库没有新增公网端口。容器配置为故障和服务器重启后自动启动。
 
