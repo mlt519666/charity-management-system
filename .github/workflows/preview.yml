@@ -14,6 +14,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - name: Check loopback and opt-in LAN configuration
+        run: |
+          docker compose config --format json | jq -e '
+            (.services.app.ports | map(.host_ip)) == ["127.0.0.1"] and
+            ((.services.mysql.ports // []) | length) == 0'
+          CHARITY_LAN_IP=192.168.1.50 docker compose -f compose.yaml -f compose.lan.yaml config --format json | jq -e '
+            (.services.app.ports | map(.host_ip) | sort) == ["127.0.0.1", "192.168.1.50"] and
+            ((.services.mysql.ports // []) | length) == 0'
       - name: Start MySQL and all three apps
         run: docker compose up --build -d --wait --wait-timeout 150
       - name: Verify webpages and business workflows
@@ -22,6 +30,21 @@ jobs:
             -v "$PWD:/workspace:ro" -w /workspace \
             -e CHARITY_API_URL=http://127.0.0.1:8088 -e CHARITY_CHECK_PAGES=1 \
             node:24-bookworm-slim node scripts/smoke.mjs
+      - name: Verify the second host binding and return to loopback
+        env:
+          CHARITY_LAN_IP: 127.0.0.2
+        run: |
+          docker compose -f compose.yaml -f compose.lan.yaml up -d --wait --wait-timeout 60
+          for host in 127.0.0.1 127.0.0.2; do
+            for path in / /org/ /admin/; do
+              curl --noproxy '*' --fail --silent --show-error --output /dev/null "http://${host}:8088${path}"
+            done
+          done
+          docker compose up -d --wait --wait-timeout 60
+          if curl --noproxy '*' --fail --silent --max-time 3 http://127.0.0.2:8088/api/v1/health; then
+            echo 'The extra binding should be closed after returning to local mode.'
+            exit 1
+          fi
       - name: Package source and runnable environment
         run: |
           mkdir -p dist-release
