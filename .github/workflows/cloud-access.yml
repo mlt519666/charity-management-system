@@ -1,0 +1,19 @@
+name: Verify ECS public access
+on:
+  push:
+    paths:
+      - .github/workflows/cloud-access.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify public pages, login, payment and refunds
+        env:
+          CHARITY_API_URL: http://8.134.14.88
+          CHARITY_CHECK_PAGES: '1'
+        run: node scripts/smoke.mjs --love-box-only
