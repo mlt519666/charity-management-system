@@ -52,6 +52,28 @@ jobs:
           docker compose cp app:/app/app.jar dist-release/link-charity.jar
           cd dist-release
           sha256sum link-charity-source-and-compose.zip link-charity.jar > SHA256SUMS
+      - name: Capture real three-app screenshots
+        run: |
+          mkdir -p /tmp/link-screenshots
+          cd /tmp/link-screenshots
+          npm init -y
+          npm install playwright@1.56.1
+          npx playwright install --with-deps chromium
+          cat > capture.cjs <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+            const page=await browser.newPage({viewport:{width:1280,height:900}});
+            for(const [name,path] of [['user','/'],['organization','/org/'],['admin','/admin/']]){
+              await page.goto('http://127.0.0.1:8088'+path);
+              await page.locator('canvas').first().waitFor();
+              await page.waitForTimeout(1800);
+              await page.screenshot({path:process.env.GITHUB_WORKSPACE+'/dist-release/'+name+'.png'});
+            }
+            await browser.close();
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node capture.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: link-charity-${{ github.sha }}
