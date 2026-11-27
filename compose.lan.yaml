@@ -1,4 +1,6 @@
 services:
   app:
+    environment:
+      CHARITY_PREVIEW_LAN_HOST: "${CHARITY_LAN_IP:?请设置主机的局域网 IPv4}"
     ports:
       - "${CHARITY_LAN_IP:?请设置主机的局域网 IPv4}:${CHARITY_PORT:-8088}:8080"

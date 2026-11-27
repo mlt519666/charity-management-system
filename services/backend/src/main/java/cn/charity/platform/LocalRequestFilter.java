@@ -16,9 +16,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Profile("local & !prod")
 public class LocalRequestFilter extends OncePerRequestFilter {
     private final boolean containerPreview;
+    private final String lanHost;
 
-    public LocalRequestFilter(@Value("${charity.preview.container:false}") boolean containerPreview) {
+    public LocalRequestFilter(@Value("${charity.preview.container:false}") boolean containerPreview,
+                             @Value("${charity.preview.lan-host:}") String lanHost) {
         this.containerPreview = containerPreview;
+        this.lanHost = lanHost;
     }
 
     @Override
@@ -31,6 +34,8 @@ public class LocalRequestFilter extends OncePerRequestFilter {
         String host = request.getHeader("Host");
         String origin = request.getHeader("Origin");
         boolean localHost = host != null && host.matches("(?i)(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?");
+        localHost = localHost || (containerPreview && !lanHost.isBlank() && host != null
+            && host.matches(java.util.regex.Pattern.quote(lanHost) + "(:[0-9]{1,5})?"));
         boolean trustedOrigin = origin == null || origin.equalsIgnoreCase("http://" + host)
             || origin.matches("(?i)http://(localhost|127\\.0\\.0\\.1):517[345]");
         InetAddress remote = InetAddress.getByName(request.getRemoteAddr());
