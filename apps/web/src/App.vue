@@ -20,11 +20,22 @@ const message = ref('')
 const failure = ref('')
 const busy = ref(false)
 const stop = ref(riverStop(location.hash))
-const panel = ref<RiverStop | 'project' | 'login' | 'peer'>()
+const panel = ref<RiverStop | 'project' | 'login' | 'peer' | 'nearby'>()
 const river = ref<InstanceType<typeof RiverHero>>()
 const peers = ref<RiverPeer[]>([])
+const riverDistance=ref(4)
 const peerId = ref('')
-const selectedPeer = computed(() => peers.value.find(peer=>peer.id===peerId.value))
+const nearbyPeers = computed(() => peers.value.filter(peer=>Math.abs(peer.distance-riverDistance.value)<=9))
+const demoPeers: RiverPeer[] = [
+  {id:'demo-mint',nickname:'薄荷团团',points:26,distance:4,offset:5.0,interactive:true,simulated:true},
+  {id:'demo-peach',nickname:'晚星桃桃',points:62,distance:4,offset:8.8,interactive:true,simulated:true},
+]
+const showDemo = computed(() => !nearbyPeers.value.length || (panel.value==='peer' && demoPeers.some(peer=>peer.id===peerId.value)))
+const scenePeers = computed(() => showDemo.value ? [...peers.value,...demoPeers] : peers.value)
+const listedPeers = computed(() => nearbyPeers.value.length ? nearbyPeers.value : demoPeers)
+const selectedPeer = computed(() => scenePeers.value.find(peer=>peer.id===peerId.value))
+const mayGreet = computed(() => Boolean(selectedPeer.value?.simulated ||
+  (userProfile.value?.interactionAllowed && selectedPeer.value?.interactive && nearbyPeers.value.some(peer=>peer.id===peerId.value))))
 let presenceTimer:number|undefined
 let pinging=false
 const chosenProject = ref('')
@@ -104,6 +115,11 @@ async function refreshPlaza() {
   catch (problem) { failure.value = errorMessage(problem) }
 }
 async function updatePresence(gesture?:RiverPeer['gesture']) {
+  if (gesture && selectedPeer.value?.simulated) {
+    river.value?.perform(gesture,peerId.value)
+    reportGesture(gesture==='HOP'?'和演示小猪一起跳了一下！':'演示小猪碰了碰你的鼻尖。')
+    return
+  }
   if (!signedIn.value || !userProfile.value?.plazaVisible || (document.hidden && !gesture)) return
   const location = river.value?.location()
   if (!location || (pinging && !gesture)) return
@@ -116,11 +132,18 @@ async function updatePresence(gesture?:RiverPeer['gesture']) {
     if (signedIn.value && userProfile.value===profile) peers.value=result.peers
     if (gesture) {
       river.value?.perform(gesture,target)
-      message.value=gesture==='HOP'?'一起跳了一下！':'小猪碰了碰鼻尖。'
+      reportGesture(gesture==='HOP'?'一起跳了一下！':'小猪碰了碰鼻尖。')
     }
   } catch (problem) {
     if (gesture) failure.value=errorMessage(problem)
   } finally { if (!gesture) pinging=false }
+}
+function reportGesture(text:string) {
+  if (window.matchMedia('(max-width:720px)').matches) {
+    panel.value=undefined
+    message.value=''
+    river.value?.announce(text)
+  } else message.value=text
 }
 function syncPrivacy(profile:Privacy) {
   userProfile.value=profile
@@ -132,7 +155,10 @@ function releasePost(kind: 'WISH' | 'LAMP', isPublic: boolean) {
   effect.value = { kind, isPublic }
 }
 onMounted(() => {
-  presenceTimer=window.setInterval(()=>void updatePresence(),1900)
+  presenceTimer=window.setInterval(()=>{
+    riverDistance.value=river.value?.location()?.distance ?? riverDistance.value
+    void updatePresence()
+  },1900)
   window.addEventListener('hashchange', syncStop)
   syncStop()
   void run(async () => {
@@ -209,7 +235,7 @@ function progress(project: Project): number {
       <button v-if="!signedIn" class="secondary" type="button" @click="panel = 'login'">登录</button>
     </nav>
     <div class="river-layout river-explore">
-      <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="peers"
+      <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="scenePeers"
         :effect="effect" @open="open" @feed="feed" />
       <main :class="{ 'river-sheet-open': panel }">
         <div v-if="!panel" class="river-guide">
@@ -223,18 +249,30 @@ function progress(project: Project): number {
         </div>
         <p v-if="failure" class="error" role="alert">{{ failure }}</p>
         <p v-if="message && panel" class="notice" role="status">{{ message }}</p>
-        <div v-if="!panel && peers.length" class="river-guide river-companions">
-          <button v-for="peer in peers.filter(item=>Math.abs(item.distance-(river?.location()?.distance ?? 4))<9)"
-            :key="peer.id" class="secondary" type="button" @click="open({kind:'peer',id:peer.id})">{{ peer.nickname }}</button>
+        <div v-if="!panel" class="river-guide river-companions">
+          <button class="secondary" type="button" @click="message=''; panel='nearby'">附近小猪</button>
         </div>
+        <section v-if="panel === 'nearby'" class="card">
+          <h2>附近小猪</h2>
+          <p class="small muted">{{ nearbyPeers.length ? '点击昵称或场景中的小猪即可查看。' : '附近暂无可见的在线玩家。可以先和演示小猪互动。' }}</p>
+          <ul class="clean star-list">
+            <li v-for="peer in listedPeers" :key="peer.id"><button class="secondary" type="button"
+              @click="open({kind:'peer',id:peer.id})">{{ peer.nickname }}{{ peer.simulated ? ' · 演示' : '' }}</button></li>
+          </ul>
+          <button v-if="signedIn && !userProfile?.plazaVisible" class="secondary" type="button"
+            @click="open({kind:'station',id:'privacy'})">设置我的在线可见性</button>
+          <a v-else-if="!signedIn" href="#login">登录后可与真实玩家见面</a>
+        </section>
         <section v-if="panel === 'peer'" class="card">
           <template v-if="selectedPeer">
-            <h2>{{ selectedPeer.nickname }}</h2><p>{{ pigStage(selectedPeer.points).name }} · {{ selectedPeer.points }} 点成长值</p>
+            <div class="row"><h2>{{ selectedPeer.nickname }}</h2><span v-if="selectedPeer.simulated" class="tag">演示小猪</span></div>
+            <p>{{ pigStage(selectedPeer.points).name }} · {{ selectedPeer.points }} 点成长值</p>
             <div class="action">
-              <button :disabled="!userProfile?.interactionAllowed || !selectedPeer.interactive" @click="updatePresence('NUDGE')">碰碰鼻尖</button>
-              <button class="secondary" :disabled="!userProfile?.interactionAllowed || !selectedPeer.interactive" @click="updatePresence('HOP')">一起跳</button>
+              <button :disabled="!mayGreet" @click="updatePresence('NUDGE')">碰碰鼻尖</button>
+              <button class="secondary" :disabled="!mayGreet" @click="updatePresence('HOP')">一起跳</button>
+              <button class="secondary" @click="message=''; panel='nearby'">附近小猪</button>
             </div>
-            <p v-if="!userProfile?.interactionAllowed || !selectedPeer.interactive" class="muted">双方开启互动后可以打招呼。</p>
+            <p v-if="!mayGreet" class="muted">两只小猪靠近且双方开启互动后可以打招呼。</p>
           </template>
           <p v-else>这只小猪已经走远了。</p>
         </section>

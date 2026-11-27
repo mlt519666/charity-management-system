@@ -9,10 +9,38 @@ body:has(.star-workbench){background:#11182a;color:#e6edf7;color-scheme:dark}
 .star-workbench .muted{color:var(--muted)}
 .star-workbench .eyebrow{color:#a5dcd4}
 .star-workbench .hero{padding:clamp(2.2rem,12vh,7rem) 0 1.8rem;text-align:center}
-.star-workbench .hero h1{
-  font-size:clamp(3rem,9vw,7rem);letter-spacing:.07em;line-height:1.14;color:#f8edf4;
-  text-shadow:0 0 36px #d5a5d94a;
+.star-workbench .hero :is(h1,.eyebrow){
+  position:relative;width:fit-content;max-width:100%;margin-inline:auto;
+  font-family:"KaiTi","STKaiti","Kaiti SC","Noto Serif CJK SC","Songti SC",serif;
+  font-weight:400;
+  color:#e2fbff;
 }
+.star-workbench .hero h1{
+  font-size:clamp(2.95rem,8.4vw,6.7rem);letter-spacing:.11em;line-height:1.25;margin-block:.25rem .55rem;
+  filter:drop-shadow(0 0 19px #89c8f64a);
+}
+.star-workbench .hero .eyebrow{
+  font-size:clamp(1.12rem,2.6vw,1.65rem);line-height:1.5;letter-spacing:.14em;color:#bfece6;
+}
+@supports(background-clip:text){
+  .star-workbench .hero :is(h1,.eyebrow){
+    background:linear-gradient(110deg,#c6e7fb 14%,#d4ecff 40%,#fff8db 50%,#f2defd 55%,#c2eee8 72%);
+    background-size:245% 100%;background-clip:text;color:transparent;
+    animation:meteor-letter 8s ease-in-out infinite;
+  }
+}
+.star-workbench .hero :is(h1,.eyebrow)::before,.star-workbench .hero :is(h1,.eyebrow)::after{
+  content:"";position:absolute;width:.22em;height:.22em;background:#fff2c9;
+  clip-path:polygon(50% 0,60% 39%,100% 50%,60% 61%,50% 100%,40% 61%,0 50%,40% 39%);
+  animation:letter-spark 4.3s ease-in-out infinite;pointer-events:none;
+}
+.star-workbench .hero h1::before{left:15%;top:11%;animation-delay:-1.4s}
+.star-workbench .hero h1::after{right:10%;bottom:9%;animation-delay:-3.1s}
+.star-workbench .hero .eyebrow::before{left:-.6em;top:43%;animation-delay:-2s}
+.star-workbench .hero .eyebrow::after{right:-.6em;top:29%;animation-delay:-.8s}
+@keyframes meteor-letter{0%,22%{background-position:100% 50%}65%,100%{background-position:0 50%}}
+@keyframes letter-spark{0%,100%{transform:scale(.52);opacity:.27}45%{transform:scale(1.3);opacity:1}}
+.star-workbench .hero .short-form :is(.field,button),.star-workbench .star-planks > :is(a,button){letter-spacing:.035em}
 .star-workbench .hero .short-form{margin:1rem auto 0;justify-content:center}
 .star-workbench .hero .short-form .field{text-align:left}
 .workbench-sky{
@@ -74,4 +102,8 @@ body:has(.star-workbench){background:#11182a;color:#e6edf7;color-scheme:dark}
   .star-workbench .hero{padding-top:2.8rem}
   .star-workbench .star-planks > :is(a,button){--fall:3.3rem}
 }
-@media(prefers-reduced-motion:reduce){.workbench-sky i,.star-workbench .star-planks > :is(a,button){animation:none}}
+@media(prefers-reduced-motion:reduce){
+ .workbench-sky i,.star-workbench .star-planks > :is(a,button),
+ .star-workbench .hero :is(h1,.eyebrow),.star-workbench .hero :is(h1,.eyebrow)::before,
+ .star-workbench .hero :is(h1,.eyebrow)::after{animation:none}
+}

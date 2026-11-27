@@ -89,6 +89,7 @@ watch(() => props.peers, items => world?.peers(items ?? []))
 defineExpose({
   location: () => world?.location(),
   perform: (action:RiverPeer['gesture'], id:string) => world?.perform(action,id),
+  announce,
 })
 watch(() => props.effect, effect => {
   if (!effect) return

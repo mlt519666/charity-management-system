@@ -32,4 +32,5 @@ export function pigStage(points: number) {
 export type RiverPeer = {
   id: string; nickname: string; points: number; distance: number; offset: number
   interactive: boolean; gesture?: 'NUDGE' | 'HOP'; gestureAt?: string
+  simulated?: boolean
 }

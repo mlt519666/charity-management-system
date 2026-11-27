@@ -235,6 +235,13 @@ export function createRiverWorld(
 
   const target = new THREE.Vector3().copy(pig.root.position)
   const companions = new Map<string,{ peer:RiverPeer; model:THREE.Group; motion:number }>()
+  const demoScarves = [
+    new THREE.MeshStandardMaterial({color:0x69bcff,roughness:.5,fog:false}),
+    new THREE.MeshStandardMaterial({color:0xffab63,roughness:.5,fog:false}),
+  ]
+  function companionDistance(peer:RiverPeer) {
+    return peer.simulated ? -pig.root.position.z+(peer.id==='demo-mint'?3.8:5.6) : peer.distance+1.4
+  }
   let gesture: RiverPeer['gesture']
   let gestureTime = 0
   let hintTime = -1
@@ -260,7 +267,12 @@ export function createRiverWorld(
       } else {
         const model=pig.character.clone(true)
         model.scale.setScalar(1.15)
-        model.position.set(riverX(peer.distance)+peer.offset+(i%2?-.65:.65),.085,-peer.distance-1.4)
+        if (peer.simulated) model.traverse(item=>{
+          if (item instanceof THREE.Mesh && item.material instanceof THREE.MeshStandardMaterial &&
+            item.material.color.getHex()===0x43e6b8) item.material=demoScarves[peer.id==='demo-mint'?0:1]
+        })
+        const distance=companionDistance(peer)
+        model.position.set(riverX(distance)+peer.offset+(i%2?-.4:.4),.085,-distance)
         scene.add(model)
         companions.set(peer.id,{peer,model,motion:0})
         if (peer.gestureAt) perform(peer.gesture,peer.id)
@@ -409,8 +421,9 @@ export function createRiverWorld(
     for (const entry of companions.values()) {
       const {model,peer}=entry
       entry.motion=Math.max(0,entry.motion-dt*1.35)
-      const nextX=riverX(peer.distance)+peer.offset+(index++%2?-.65:.65)
-      const nextZ=-peer.distance-1.4
+      const distance=companionDistance(peer)
+      const nextX=riverX(distance)+peer.offset+(index++%2?-.4:.4)
+      const nextZ=-distance
       const dx=nextX-model.position.x, dz=nextZ-model.position.z
       if (Math.hypot(dx,dz)>.16) model.rotation.y=Math.atan2(dx,dz)
       model.position.x+=dx*Math.min(1,dt*4)
@@ -422,7 +435,7 @@ export function createRiverWorld(
     fireflies.position.set(cameraFocus.x-4,0,cameraFocus.y)
     moon.position.set(cameraFocus.x-10,10,cameraFocus.y-34)
     placeCamera()
-    if (surface && time-hintTime>.12) {
+    if (surface && (time-hintTime>.12 || dt===0)) {
       hintTime=time
       scene.updateMatrixWorld(true)
       camera.updateMatrixWorld()
@@ -432,7 +445,8 @@ export function createRiverWorld(
         const id=item.userData.target as RiverTarget
         return {pos,label:id.kind==='station'?riverStations.find(station=>station.id===id.id)?.name:item.parent?.userData.label}
       })
-      for (const {model,peer} of companions.values()) nearby.push({pos:model.position.clone().add(new THREE.Vector3(0,1.3,0)), label:peer.nickname})
+      for (const {model,peer} of companions.values()) nearby.push({pos:model.position.clone().add(new THREE.Vector3(0,1.3,0)),
+        label:peer.nickname+(peer.simulated?' · 演示':'')})
       const hints=nearby.map(item=>({...item,distance:Math.hypot(item.pos.x-pig.root.position.x,item.pos.z-pig.root.position.z)}))
         .filter(item=>item.label && item.distance<9).sort((a,b)=>a.distance-b.distance).flatMap(item=>{
           item.pos.y+=.7
