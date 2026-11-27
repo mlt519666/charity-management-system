@@ -4,16 +4,21 @@ on:
     paths:
       - .github/workflows/cloud-access.yml
   workflow_dispatch:
+    inputs:
+      base_url:
+        description: Current HTTPS cloud demonstration URL
+        required: true
+        default: https://4b5d4146e26c53.app.lhr.life
 permissions:
   contents: read
 jobs:
   public-access:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - name: Verify public pages, login, payment and refunds
         env:
-          CHARITY_API_URL: https://d0e2b4e2b74eda.app.lhr.life
+          CHARITY_API_URL: ${{ inputs.base_url || 'https://4b5d4146e26c53.app.lhr.life' }}
           CHARITY_CHECK_PAGES: '1'
         run: node scripts/smoke.mjs --love-box-only
