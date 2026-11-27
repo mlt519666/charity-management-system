@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { api, ApiError, errorMessage, money, post, statusName } from '../../shared/api'
 import type { Result } from '../../shared/api'
+import RiverHero from './RiverHero.vue'
 import './game.css'
 
 const handoff = new URLSearchParams(window.location.search).get('handoff')
@@ -104,6 +105,7 @@ function sendRefund(full: boolean) {
 
 <template>
   <div class="shell narrow game-channel">
+    <RiverHero stop="timeline" ambient />
     <header><strong class="brand">模拟捐赠渠道</strong><a href="/">返回公益服务</a></header>
     <main>
       <section class="hero">

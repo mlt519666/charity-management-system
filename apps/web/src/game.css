@@ -43,3 +43,133 @@ body:has(.game-shell),body:has(.game-channel){
 .game-shell .disclosure summary{color:var(--game-mint)}
 .game-shell .disclosure dd{color:var(--game-muted)}
 .project-closed{margin-top:.5rem;margin-bottom:0}
+
+.game-shell,.game-channel{position:relative;isolation:isolate}
+.river-backdrop,.river-canvas{position:fixed;inset:0;pointer-events:none}
+.river-backdrop{
+  z-index:-2;
+  background:radial-gradient(ellipse at 74% 22%,#34375c,transparent 52%),
+    linear-gradient(180deg,#11152e,#1c3050 47%,#0d2837);
+}
+.river-backdrop.sky-active{background-size:140% 140%;animation:river-drift 9s alternate infinite ease-in-out}
+@keyframes river-drift{to{background-position:40% 70%}}
+.river-canvas canvas{display:block;width:100%;height:100%}
+.river-backdrop::after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,#101626e8 0%,#11192fb5 35%,transparent 65%),
+    linear-gradient(0deg,#122036c7,transparent 30%);
+}
+.river-ambient::after{background:#10172cd6}
+.game-shell header{border-color:#7486a346}
+.river-map{
+  position:sticky;top:0;z-index:4;display:flex;flex-wrap:nowrap;gap:.45rem;overflow-x:auto;
+  padding:.65rem;margin:.85rem 0 1rem;border:1px solid #7b9fb45c;border-radius:14px;
+  background:#18263aeb;backdrop-filter:blur(12px);scrollbar-width:thin;
+}
+.river-map a{
+  display:flex;flex:none;align-items:center;gap:.42rem;white-space:nowrap;min-height:40px;
+  padding:.4rem .72rem;border:1px solid transparent;border-radius:9px;text-decoration:none;color:#dae6f7;
+  font-weight:690;font-size:.83rem;
+}
+.river-map a span{color:#ffc88e;font-size:1.06rem}
+.river-map a:hover,.river-map a[aria-current]{color:#b7ffe4;background:#305455;border-color:#5b8d83}
+.river-layout{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.97fr);
+  grid-template-areas:"content world";align-items:start;gap:clamp(22px,3vw,50px);
+}
+.river-layout main{grid-area:content;min-width:0}
+.river-layout main > [id]{scroll-margin-top:85px}
+.river-rail{
+  grid-area:world;position:sticky;top:5.1rem;z-index:2;min-width:0;
+  background:#111c2b1a;border:1px solid #7294ae82;border-radius:21px;box-shadow:0 16px 48px #070c1b43;
+}
+.river-view{height:clamp(250px,52vh,530px);position:relative;border-radius:20px 20px 0 0;overflow:hidden}
+.river-view::before{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(0deg,#111b308f,transparent 27%,transparent 76%,#111b30a0);
+}
+.river-viewport{position:absolute;inset:0;cursor:crosshair;touch-action:pan-y}
+.river-viewport:focus-visible{outline-offset:-4px}
+.river-place{
+  position:absolute;top:.85rem;left:.9rem;display:flex;align-items:center;gap:.62rem;
+  padding:.4rem .7rem .4rem .45rem;color:#f3f8ff;background:#17263ad9;
+  border:1px solid #64838290;border-radius:12px;pointer-events:none;
+}
+.river-place > span{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:#2c4e52;color:#ffd495}
+.river-place div{display:grid;line-height:1.25}
+.river-place div span{color:#a9e1d4;font-size:.66rem}
+.river-place strong{font-size:.93rem}
+.river-tip,.river-reaction{
+  position:absolute;bottom:.7rem;right:.8rem;margin:0;text-align:right;
+  color:#ebf1ff;font-size:.76rem;text-shadow:0 2px 4px #081224;pointer-events:none;
+}
+.river-reaction{padding:.45rem .7rem;background:#553449f0;border:1px solid #f5c0bd;border-radius:9px;color:#ffe3e6;font-weight:750}
+.river-console{
+  display:flex;align-items:center;justify-content:space-between;gap:.5rem;
+  padding:.58rem;background:#17233cf5;border-radius:0 0 20px 20px;border-top:1px solid #7690a459;
+}
+.river-dpad,.river-commands{display:flex;align-items:center;gap:.28rem}
+.river-console button{
+  display:grid;place-items:center;min-width:44px;min-height:44px;padding:.3rem .5rem;
+  background:#253852;color:#ecf3ff;border:1px solid #667f9b;border-radius:9px;font-size:.78rem;
+}
+.river-dpad button{font-size:1.05rem;touch-action:none;user-select:none;-webkit-touch-callout:none}
+.river-console button.is-held{background:#a2f0d1;color:#132d3c}
+.river-commands button:first-child{background:#a2f0d1;color:#132d3c}
+.river-layout .card{background:#1b263be8;backdrop-filter:blur(8px)}
+.river-layout .card.tint{background:linear-gradient(125deg,#202d46f4,#24434bea)}
+.river-welcome{padding:clamp(18px,5vh,45px) 0 1.6rem}
+.river-welcome h1{font-size:clamp(2.9rem,6.3vw,6rem);letter-spacing:-.055em;line-height:.98;margin:0 0 1rem}
+.river-welcome h1 em{display:block;font-style:normal;color:#ffd0db}
+.river-welcome p{color:#d2e8ed;max-width:25rem;line-height:1.55}
+.river-actions{display:flex;gap:.55rem;flex-wrap:wrap}
+.river-actions a{
+  display:inline-block;padding:.6rem .85rem;border:1px solid #829caf;border-radius:10px;
+  color:#e3f6ff;font-weight:780;text-decoration:none;background:#24344b;
+}
+.river-actions a:first-child{color:#18394a;background:#a2f0d1;border-color:#a2f0d1}
+.pig-growth{justify-content:space-between}
+.pig-growth .metric{font-size:clamp(1.8rem,4vw,3rem);margin:.2rem 0 .55rem}
+.pig-growth .metric span{font-size:1rem}
+.game-shell progress::-webkit-progress-value{transition:width .45s ease}
+@media(max-width:900px){
+  .river-layout{gap:1rem}
+  .river-console{flex-wrap:wrap}
+  .river-console button{min-width:42px}
+}
+@media(max-width:720px){
+  .game-shell{height:100dvh;display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}
+  .game-shell header{flex:none;padding-block:.6rem}
+  .river-layout{
+    flex:1;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
+    grid-template-areas:"world" "content";gap:.65rem;
+  }
+  .river-layout main{height:100%;overflow-y:auto;overscroll-behavior-y:contain;scroll-padding-block:.3rem 1rem;padding-right:.16rem}
+  .river-map{position:relative;flex:none;margin:.48rem 0 .55rem;padding:.32rem;border-radius:11px}
+  .river-map a{min-height:35px;padding:.30rem .55rem}
+  .river-rail{position:relative;top:auto;border-radius:15px}
+  .river-view{height:clamp(145px,29svh,245px);border-radius:14px 14px 0 0}
+  .river-place{top:.45rem;left:.45rem}
+  .river-tip,.river-reaction{right:.45rem;bottom:.35rem}
+  .river-console{padding:.32rem .38rem;gap:.35rem;border-radius:0 0 14px 14px;flex-wrap:nowrap}
+  .river-console button{min-width:44px;min-height:44px;padding:.25rem .35rem}
+  .river-dpad,.river-commands{gap:.22rem}
+  .river-commands button:not(:first-child){min-width:36px}
+  .river-layout main > [id]{scroll-margin-top:0}
+  .river-backdrop::after{background:linear-gradient(180deg,#131c330f,#10192da8 55%,#10192ddd)}
+  .river-ambient::after{background:#10172ccf}
+  .river-welcome{padding:.35rem 0 1rem}
+  .river-welcome h1{font-size:clamp(2.2rem,9vw,3.1rem)}
+  .river-welcome h1 em{display:inline;margin-left:.12em}
+}
+@media(max-width:720px) and (max-height:600px){
+  .river-view{height:clamp(112px,25svh,145px)}
+}
+@media(max-width:350px){
+  .river-console button{min-width:36px}
+  .river-commands button:not(:first-child){min-width:31px}
+}
+@media(prefers-reduced-motion:reduce){
+  .river-backdrop.sky-active{animation:none}
+  .game-shell progress::-webkit-progress-value{transition:none}
+}

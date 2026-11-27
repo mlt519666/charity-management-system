@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
 import type { Handoff, Pig, Privacy, Project, Receipt } from '../../shared/api'
 import ProjectDisclosure from './ProjectDisclosure.vue'
 import Community from './Community.vue'
 import LocalLogin from './LocalLogin.vue'
 import RiverHero from './RiverHero.vue'
+import { pigStage, riverStations, riverStop, type RiverStop } from './riverStations'
 import './game.css'
 
 const projects = ref<Project[]>([])
@@ -18,7 +19,12 @@ const userProfile = ref<Privacy>()
 const message = ref('')
 const failure = ref('')
 const busy = ref(false)
-const feedAnimation = ref(0)
+const stop = ref(riverStop(location.hash))
+const meal = ref<{ delta: number; promoted: boolean }>()
+const feeding = ref(false)
+const stage = computed(() => pigStage(pig.value?.points ?? 0))
+const canFeed = computed(() => !busy.value && !feeding.value && (pig.value?.balance ?? 0) > 0)
+let mealTimer: number | undefined
 const highlighted = computed(() => projects.value.filter(project =>
   project.category !== 'MERIT_BOX' && (project.title + project.summary + project.organization)
     .toLowerCase().includes(projectFilter.value.trim().toLowerCase())))
@@ -46,18 +52,33 @@ async function enter() {
   await refresh()
   signedIn.value = true
 }
-onMounted(() => run(async () => {
-  projects.value = await api<Project[]>('/projects')
-  try { await enter() } catch (problem) {
-    if (!(problem instanceof ApiError) || ![401,403].includes(problem.status)) throw problem
-  }
-}))
+function syncStop() { stop.value = riverStop(location.hash) }
+function navigate(id: RiverStop) {
+  if (location.hash !== '#' + id) location.hash = id
+  else document.getElementById(id)?.scrollIntoView()
+}
+onMounted(() => {
+  window.addEventListener('hashchange', syncStop)
+  void run(async () => {
+    projects.value = await api<Project[]>('/projects')
+    try { await enter() } catch (problem) {
+      if (!(problem instanceof ApiError) || ![401,403].includes(problem.status)) throw problem
+    }
+  })
+})
+onUnmounted(() => {
+  window.removeEventListener('hashchange', syncStop)
+  window.clearTimeout(mealTimer)
+})
 function leave() {
   return run(async () => {
     await post('/me/logout')
     signedIn.value = false
     userProfile.value = undefined
     pig.value = undefined
+    meal.value = undefined
+    feeding.value = false
+    window.clearTimeout(mealTimer)
     timeline.value = []
     consentedProject.value = ''
   })
@@ -78,11 +99,15 @@ function heart() {
   })
 }
 function feed() {
+  if (!canFeed.value || !pig.value) return
+  const previous = pig.value
   return run(async () => {
-    const result = await post<Pig>('/me/pig/feed', undefined, crypto.randomUUID())
-    if (pig.value) pig.value = { ...pig.value, balance: result.balance, points: result.points }
-    feedAnimation.value++
-    message.value = '喂养完成，小猪成长值已更新。'
+    const result = await post<Pick<Pig, 'balance' | 'points'>>('/me/pig/feed', undefined, crypto.randomUUID())
+    pig.value = { ...previous, balance: result.balance, points: result.points }
+    meal.value = { delta: result.points - previous.points, promoted: pigStage(result.points).name !== pigStage(previous.points).name }
+    message.value = ''
+    feeding.value = true
+    mealTimer = window.setTimeout(() => { feeding.value = false }, 2650)
   })
 }
 function progress(project: Project): number {
@@ -94,16 +119,48 @@ function progress(project: Project): number {
   <div class="shell game-shell">
     <header>
       <a class="brand game-brand" href="/"><span aria-hidden="true">✦</span>青禾公益</a>
-      <nav aria-label="用户端导航"><a href="#projects">公益项目</a><a href="#home">小猪家园</a><a href="#plaza">广场</a><a href="#timeline">捐赠记录</a><a href="#receipts">票据</a><a :href="orgUrl">组织方</a><a :href="adminUrl">平台后台</a></nav>
+      <nav aria-label="后台入口"><a :href="orgUrl">组织方</a><a :href="adminUrl">平台后台</a></nav>
     </header>
+    <nav class="river-map" aria-label="沿河站点">
+      <a v-for="item in riverStations" :key="item.id" :href="'#' + item.id"
+        :aria-current="stop === item.id ? 'location' : undefined">
+        <span aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
+      </a>
+    </nav>
+    <div class="river-layout">
+    <RiverHero :stop="stop" :feeding="meal" :can-feed="canFeed" @navigate="navigate" @feed="feed" />
     <main>
-      <RiverHero :fed="feedAnimation" />
+      <section class="river-welcome">
+        <h1>星河里的<em>公益小猪</em></h1>
+        <p>沿河散步，和小猪互动，看看每一份善意去了哪里。</p>
+        <div class="river-actions"><a href="#projects">探索公益项目</a><a href="#home">我的小猪</a></div>
+      </section>
       <p v-if="failure" class="error" role="alert">{{ failure }}</p>
       <p v-if="message" class="notice" role="status">{{ message }}</p>
       <LocalLogin v-if="!signedIn" @entered="run(enter)" />
-      <div class="grid">
+        <section id="home" class="card tint" aria-label="小猪家园">
+          <div class="eyebrow">薄荷码头</div>
+          <h2>小猪家园</h2>
+          <p v-if="!pig" class="muted">登录后可领取饲料，喂养你的小猪。</p>
+          <template v-if="pig">
+            <div class="row pig-growth">
+              <p class="metric">{{ pig.points }} <span>点成长值</span></p>
+              <span class="tag">{{ stage.name }}</span>
+            </div>
+            <progress :value="stage.start === stage.goal ? 1 : pig.points - stage.start"
+              :max="stage.start === stage.goal ? 1 : stage.goal - stage.start" aria-label="小猪成长进度" />
+            <p class="row small muted"><span>饲料 {{ pig.balance }} 份</span>
+              <span>{{ stage.start === stage.goal ? '已达到公益伙伴阶段' : '距离下一阶段还差 ' + (stage.goal - pig.points) + ' 点' }}</span></p>
+          </template>
+          <div class="action"><button :disabled="busy || !pig" @click="heart">投递免费爱心</button>
+            <button class="secondary" :disabled="!canFeed" @click="feed">{{ feeding ? '小猪进食中…' : '喂养小猪' }}</button></div>
+          <div v-if="userProfile" class="record row"><span class="small muted">{{ userProfile.nickname }} · {{ statusName(userProfile.ageBand) }}</span>
+            <button class="secondary" :disabled="busy" @click="leave">退出用户账号</button>
+          </div>
+        </section>
         <section id="projects" aria-label="公益项目">
           <div class="card">
+            <div class="eyebrow">萤火书岛</div>
             <h2>公益项目</h2>
             <label class="field">搜索公益项目<input v-model="projectFilter" type="search" placeholder="按项目名称或组织搜索"></label>
             <p v-if="highlighted.length === 0" class="muted">{{ busy ? '正在加载…' : '暂无符合条件的项目' }}</p>
@@ -124,22 +181,10 @@ function progress(project: Project): number {
             <a v-else-if="!signedIn" href="#login">登录后参与模拟捐赠</a>
           </article>
         </section>
-        <section id="home" class="card tint" aria-label="小猪家园">
-          <div class="eyebrow">小猪家园</div>
-          <h2>我的粉色小猪</h2>
-          <p v-if="!pig" class="muted">在星河里可以和小猪散步。登录后还可以领取饲料和喂养。</p>
-          <p v-if="pig" class="metric">{{ pig.points }} 点成长值</p>
-          <p v-if="pig" class="muted">{{ pig.points >= 100 ? '公益伙伴' : pig.points >= 30 ? '成长小猪' : '新手小猪' }} · 饲料 {{ pig.balance }} 份</p>
-          <div class="action"><button :disabled="busy || !pig" @click="heart">投递免费爱心</button>
-            <button class="secondary" :disabled="busy || !pig?.balance" @click="feed">喂养</button></div>
-          <div v-if="userProfile" class="record row"><span class="small muted">{{ userProfile.nickname }} · {{ statusName(userProfile.ageBand) }}</span>
-            <button class="secondary" :disabled="busy" @click="leave">退出用户账号</button>
-          </div>
-        </section>
-      </div>
-
-      <section v-if="meritBox" id="merit-box" class="card tint">
-        <h2>{{ meritBox.title }}</h2>
+      <section id="merit-box" class="card tint">
+        <div class="eyebrow">爱心渡口</div>
+        <h2>爱心箱</h2>
+        <template v-if="meritBox">
         <p>{{ meritBox.summary }}</p>
         <ProjectDisclosure :project-id="meritBox.id" />
         <template v-if="userProfile?.ageBand === 'ADULT'">
@@ -147,6 +192,8 @@ function progress(project: Project): number {
           <button :disabled="busy || consentedProject !== meritBox.id || !meritBox.donationOpen" @click="startDonation(meritBox)">前往模拟功德箱</button>
         </template>
         <a v-else-if="!signedIn" href="#login">登录后体验功德箱</a>
+        </template>
+        <p v-else class="muted">{{ busy ? '正在加载…' : '爱心箱暂未开放。' }}</p>
       </section>
       <section id="timeline" class="card" aria-label="捐赠记录">
         <div class="row"><h2>我的捐赠记录</h2><button class="secondary" :disabled="busy" @click="run(refresh)">刷新</button></div>
@@ -159,6 +206,11 @@ function progress(project: Project): number {
         </ul>
       </section>
       <Community v-if="signedIn" :projects="projects" :timeline="timeline" />
+      <template v-else>
+        <section id="plaza" class="card"><h2>广场与河灯</h2><a href="#login">登录后参与广场互动</a></section>
+        <section id="receipts" class="card"><h2>捐赠票据</h2><a href="#login">登录后查看票据</a></section>
+      </template>
     </main>
+    </div>
   </div>
 </template>

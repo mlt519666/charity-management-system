@@ -1,12 +1,22 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { riverStations, type RiverStop } from './riverStations'
 
-const props = defineProps<{ fed: number }>()
+const props = defineProps<{
+  stop: RiverStop
+  feeding?: { delta: number; promoted: boolean }
+  canFeed?: boolean
+  ambient?: boolean
+}>()
+const emit = defineEmits<{ navigate: [stop: RiverStop]; feed: [] }>()
 const canvasHost = ref<HTMLDivElement>()
+const surface = ref<HTMLDivElement>()
 const paused = ref(false)
 const loaded = ref(false)
 const unavailable = ref(false)
 const activity = ref('')
+const activeDirection = ref('')
+const station = computed(() => riverStations.find(item => item.id === props.stop))
 const directions = [
   { key: 'ArrowUp', title: '向前走', icon: '↑', x: 0, z: -1 },
   { key: 'ArrowLeft', title: '向左走', icon: '←', x: -1, z: 0 },
@@ -14,26 +24,52 @@ const directions = [
   { key: 'ArrowRight', title: '向右走', icon: '→', x: 1, z: 0 },
 ]
 let world: ReturnType<typeof import('./riverWorld').createRiverWorld> | undefined
-let visibility: IntersectionObserver | undefined
-let inView = true
 let disposed = false
 let noticeTimer: number | undefined
+let pointer: { id: number; x: number; y: number } | undefined
+let controlPointer: number | undefined
 
 function updateMotion() {
-  world?.pause(paused.value || !inView || document.hidden)
+  if (document.hidden || paused.value) release()
+  world?.pause(paused.value || document.hidden)
 }
-function greet() {
-  activity.value = '小猪开心地跳了一下！'
+function announce(text: string, duration = 2300) {
+  activity.value = text
   window.clearTimeout(noticeTimer)
-  noticeTimer = window.setTimeout(() => { activity.value = '' }, 2400)
+  noticeTimer = window.setTimeout(() => { activity.value = '' }, duration)
 }
-function move(x: number, z: number) { world?.move(x, z) }
+function press(event: PointerEvent, direction: typeof directions[number]) {
+  if (!event.isPrimary || event.button !== 0 || controlPointer !== undefined) return
+  const button = event.currentTarget as HTMLButtonElement
+  button.setPointerCapture(event.pointerId)
+  controlPointer = event.pointerId
+  activeDirection.value = direction.key
+  world?.move(direction.x, direction.z)
+  world?.hold(direction.x, direction.z)
+}
+function release(event?: PointerEvent) {
+  if (event && event.pointerId !== controlPointer) return
+  controlPointer = undefined
+  activeDirection.value = ''
+  world?.hold(0, 0)
+}
+function beginTap(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0) return
+  pointer = { id: event.pointerId, x: event.clientX, y: event.clientY }
+}
+function finishTap(event: PointerEvent) {
+  const start = pointer
+  pointer = undefined
+  if (start?.id === event.pointerId &&
+    Math.hypot(start.x - event.clientX, start.y - event.clientY) <= 12) {
+    world?.tap(event.clientX, event.clientY)
+  }
+}
 function handleKey(event: KeyboardEvent) {
-  if (event.target !== canvasHost.value) return
   const direction = directions.find(item => item.key === event.key)
   if (direction) {
     event.preventDefault()
-    move(direction.x, direction.z)
+    world?.move(direction.x, direction.z)
   } else if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
     world?.interact()
@@ -41,7 +77,21 @@ function handleKey(event: KeyboardEvent) {
 }
 
 watch(paused, updateMotion)
-watch(() => props.fed, (current, previous) => { if (current !== previous) world?.interact() })
+watch(() => props.stop, stop => world?.visit(stop))
+watch(() => props.feeding, meal => {
+  if (!meal) {
+    activity.value = ''
+    window.clearTimeout(noticeTimer)
+    return
+  }
+  world?.eat(meal)
+  const growth = meal.delta >= 0 ? '+' + meal.delta : String(meal.delta)
+  const result = (meal.promoted ? '小猪升级了！' : '小猪吃饱了！') + ' 成长值 ' + growth
+  if (paused.value || unavailable.value) { announce(result, 4200); return }
+  window.clearTimeout(noticeTimer)
+  activity.value = '小猪正在吃饲料 · 成长值 ' + growth
+  noticeTimer = window.setTimeout(() => announce(result, 2700), 2650)
+})
 onMounted(async () => {
   const host = canvasHost.value
   if (!host) return
@@ -49,98 +99,64 @@ onMounted(async () => {
   try {
     const { createRiverWorld } = await import('./riverWorld')
     if (disposed) return
-    world = createRiverWorld(host, greet, () => { unavailable.value = true })
+    world = createRiverWorld(host, surface.value, stop => emit('navigate', stop),
+      () => { if (!activity.value.includes('成长值')) announce('小猪开心地跳了一下！') },
+      () => { unavailable.value = true })
     loaded.value = true
-    visibility = new IntersectionObserver(([entry]) => {
-      inView = entry?.isIntersecting ?? false
-      updateMotion()
-    })
-    visibility.observe(host)
+    if (props.stop !== 'home') world.visit(props.stop)
     document.addEventListener('visibilitychange', updateMotion)
+    window.addEventListener('blur', releaseControl)
     updateMotion()
   } catch {
     unavailable.value = true
   }
 })
+function releaseControl() { release() }
 onUnmounted(() => {
   disposed = true
-  visibility?.disconnect()
   document.removeEventListener('visibilitychange', updateMotion)
+  window.removeEventListener('blur', releaseControl)
   window.clearTimeout(noticeTimer)
   world?.dispose()
 })
 </script>
 
 <template>
-  <section class="river-hero" aria-label="星河小猪家园">
-    <div class="river-sky" :class="{ 'sky-active': !paused && !loaded }" aria-hidden="true"></div>
-    <div
-      ref="canvasHost" class="river-viewport" data-testid="river-scene"
-      :tabindex="loaded && !unavailable ? 0 : -1"
-      role="region" aria-label="3D 星河场景，使用方向键移动小猪，按回车互动"
-      @keydown="handleKey"
-    ></div>
-    <div class="river-copy">
-      <p class="river-kicker"><span aria-hidden="true">✦</span> 青禾公益家园</p>
-      <h1>星河里的<br><em>公益小猪</em></h1>
-      <p class="river-intro">沿河散步，和小猪打个招呼。也可以看看正在募集的公益项目，追踪每一笔模拟善款。</p>
-      <div class="river-actions">
-        <a class="river-primary" href="#projects">探索公益项目 <span aria-hidden="true">↗</span></a>
-        <a class="river-secondary" href="#home">我的小猪</a>
+  <div class="river-backdrop" :class="{ 'sky-active': !paused && !loaded, 'river-ambient': ambient }" aria-hidden="true">
+    <div ref="canvasHost" class="river-canvas"></div>
+  </div>
+  <aside v-if="!ambient" class="river-rail" aria-label="星河互动场景">
+    <div class="river-view">
+      <div
+        ref="surface" class="river-viewport" data-testid="river-scene"
+        :tabindex="loaded && !unavailable ? 0 : -1"
+        role="region" aria-label="3D 星河场景，方向键移动小猪，按回车互动"
+        @keydown="handleKey" @pointerdown="beginTap" @pointerup="finishTap" @pointercancel="pointer = undefined"
+      ></div>
+      <div class="river-place">
+        <span aria-hidden="true">{{ station?.icon }}</span>
+        <div><span>青禾星河</span><strong>{{ station?.landmark }}</strong></div>
       </div>
-      <p class="river-note">本地演示 · 使用模拟金额</p>
+      <p v-if="activity" class="river-reaction" role="status">{{ activity }}</p>
+      <p v-else-if="loaded && !unavailable" class="river-tip">点河岸走动 · 点小猪互动</p>
+      <p v-else-if="unavailable" class="river-tip" role="status">此浏览器无法开启实时 3D。</p>
     </div>
-    <div v-if="loaded && !unavailable" class="river-console">
-      <p class="river-tip">点击地面移动 · 点击小猪互动</p>
-      <div class="river-controls" aria-label="小猪互动控制">
-        <button v-for="item in directions" :key="item.title" type="button" :aria-label="item.title" @click="move(item.x,item.z)">{{ item.icon }}</button>
-        <button type="button" aria-label="摸摸小猪" @click="world?.interact()">摸摸小猪</button>
-        <button type="button" aria-label="回到起点" @click="world?.center()">回到起点</button>
-        <button type="button" :aria-pressed="paused" @click="paused = !paused">{{ paused ? '播放' : '暂停' }}</button>
+    <div v-if="loaded && !unavailable" class="river-console" aria-label="小猪互动控制">
+      <div class="river-dpad" aria-label="长按方向键连续走动">
+        <button
+          v-for="item in directions" :key="item.key" type="button" :aria-label="item.title"
+          :class="{ 'is-held': activeDirection === item.key }"
+          @pointerdown="press($event, item)" @pointerup="release" @pointercancel="release"
+          @lostpointercapture="release" @contextmenu.prevent
+          @click="event => { if (event.detail === 0) world?.move(item.x, item.z) }"
+        >{{ item.icon }}</button>
+      </div>
+      <div class="river-commands">
+        <button v-if="canFeed" type="button" @click="emit('feed')">喂一口</button>
+        <button v-else type="button" @click="world?.interact()">摸摸小猪</button>
+        <button type="button" aria-label="回到当前站点" title="回到当前站点" @click="world?.center()"><span aria-hidden="true">◎</span></button>
+        <button type="button" :aria-label="paused ? '播放场景' : '暂停场景'" :title="paused ? '播放场景' : '暂停场景'" :aria-pressed="paused" @click="paused = !paused"><span aria-hidden="true">{{ paused ? '▶' : 'Ⅱ' }}</span></button>
       </div>
     </div>
-    <p v-else-if="unavailable" class="river-tip river-unavailable" role="status">当前浏览器无法开启实时 3D。可以继续使用下方公益功能。</p>
-    <p v-if="activity" class="river-reaction" role="status">{{ activity }}</p>
-  </section>
+  </aside>
 </template>
-
-<style scoped>
-.river-hero{position:relative;isolation:isolate;min-height:522px;display:flex;align-items:center;overflow:hidden;border:1px solid #405674;border-radius:26px;background:#11192e;margin:22px 0 28px}
-.river-sky,.river-viewport{position:absolute;inset:0}
-.river-sky{z-index:-3;background:radial-gradient(ellipse at 64% 45%,#443a69 0%,transparent 50%),radial-gradient(ellipse at 36% 58%,#315163 0%,transparent 54%),linear-gradient(180deg,#12152e 0%,#212c50 48%,#102333 100%)}
-.river-sky.sky-active{background-size:125% 125%;animation:sky-drift 9s alternate infinite ease-in-out}
-@keyframes sky-drift{to{background-position:30% 70%}}
-.river-viewport{z-index:-2}
-.river-viewport :deep(canvas){width:100%;height:100%;display:block;cursor:crosshair;touch-action:pan-y}
-.river-hero::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(90deg,rgba(12,17,34,.91) 0%,rgba(12,17,34,.76) 26%,rgba(12,17,34,0) 61%),linear-gradient(0deg,#0c1429ad,transparent 23%)}
-.river-copy{position:relative;padding:46px clamp(28px,5vw,69px);max-width:590px;pointer-events:none}
-.river-kicker{display:flex;gap:.55em;align-items:center;color:#a8f7dc;font-weight:750;letter-spacing:.12em;font-size:.85rem}
-.river-kicker span{color:#ffcf83}
-h1{font-size:clamp(3rem,6.7vw,5.5rem);font-weight:850;letter-spacing:-.055em;line-height:1.04;color:#fbf3f5;margin:13px 0 18px}
-h1 em{font-style:normal;color:#f9c9cc;text-shadow:0 5px 32px #e171764c}
-.river-intro{color:#d4d9e8;max-width:330px;font-size:.99rem;margin:0 0 22px}
-.river-actions{display:flex;gap:10px;flex-wrap:wrap}
-.river-actions a{pointer-events:auto;text-decoration:none;font-weight:800;border-radius:11px;padding:.68rem .94rem}
-.river-primary{background:#a8f3d7;color:#153448}
-.river-primary span{margin-left:.4em}
-.river-secondary{color:#eff5ff;border:1px solid #8993ae;background:#171f37a3}
-.river-note{color:#b2bed4;margin:14px 0 0;font-size:.77rem}
-.river-console{position:absolute;right:24px;bottom:19px;max-width:calc(100% - 48px)}
-.river-tip{font-size:.79rem;color:#dfe9f6;text-align:right;margin:0 0 .42rem;text-shadow:0 2px 6px #132035}
-.river-controls{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
-.river-controls button{min-width:32px;padding:.44rem .54rem;border-radius:8px;border:1px solid #7584a6;background:#151e39e6;color:#ebf0ff;font-size:.75rem}
-.river-controls button:hover{background:#323a60;color:white}
-.river-reaction{position:absolute;right:28px;bottom:84px;border:1px solid #f6c8cc;background:#49263f;color:#ffdee5;border-radius:9px;padding:.45rem .7rem}
-.river-unavailable{position:absolute;right:20px;bottom:16px}
-@media(max-width:760px){
-  .river-hero{min-height:680px;align-items:flex-start}
-  .river-hero::after{background:linear-gradient(180deg,#101728e8 0%,#10172862 49%,transparent 62%,#0c1429be 100%)}
-  .river-copy{padding:30px 24px;max-width:420px}
-  .river-intro{margin-bottom:14px}
-  .river-console{bottom:14px;right:13px;max-width:calc(100% - 26px)}
-  .river-controls{gap:4px}
-  .river-controls button{font-size:.7rem;padding:.32rem .42rem}
-  .river-reaction{right:13px;bottom:90px}
-}
-@media(prefers-reduced-motion:reduce){.river-sky{animation:none}}
-</style>
