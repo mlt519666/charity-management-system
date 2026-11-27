@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { riverStations, type RiverStop } from './riverStations'
+import { riverStations, type RiverObject, type RiverStop, type RiverTarget } from './riverStations'
 
 const props = defineProps<{
   stop: RiverStop
   feeding?: { delta: number; promoted: boolean }
   canFeed?: boolean
   ambient?: boolean
+  projects?: RiverObject[]
+  lanterns?: RiverObject[]
+  effect?: { kind: 'WISH' | 'LAMP'; isPublic: boolean }
 }>()
-const emit = defineEmits<{ navigate: [stop: RiverStop]; feed: [] }>()
+const emit = defineEmits<{ open: [target: RiverTarget]; feed: [] }>()
 const canvasHost = ref<HTMLDivElement>()
 const surface = ref<HTMLDivElement>()
 const paused = ref(false)
@@ -78,6 +81,14 @@ function handleKey(event: KeyboardEvent) {
 
 watch(paused, updateMotion)
 watch(() => props.stop, stop => world?.visit(stop))
+watch(() => props.projects, items => world?.projects(items ?? []))
+watch(() => props.lanterns, items => world?.lanterns(items ?? []))
+watch(() => props.effect, effect => {
+  if (!effect) return
+  world?.play(effect.kind)
+  const action = effect.kind === 'WISH' ? '萤火虫带着心愿飞上夜空。' : '你的河灯漂入了河湾。'
+  announce(action + (effect.isPublic ? '公开内容待审核。' : '仅自己可见。'), 5300)
+})
 watch(() => props.feeding, meal => {
   if (!meal) {
     activity.value = ''
@@ -99,10 +110,12 @@ onMounted(async () => {
   try {
     const { createRiverWorld } = await import('./riverWorld')
     if (disposed) return
-    world = createRiverWorld(host, surface.value, stop => emit('navigate', stop),
+    world = createRiverWorld(host, surface.value, target => emit('open', target),
       () => { if (!activity.value.includes('成长值')) announce('小猪开心地跳了一下！') },
       () => { unavailable.value = true })
     loaded.value = true
+    world.projects(props.projects ?? [])
+    world.lanterns(props.lanterns ?? [])
     if (props.stop !== 'home') world.visit(props.stop)
     document.addEventListener('visibilitychange', updateMotion)
     window.addEventListener('blur', releaseControl)
@@ -152,7 +165,7 @@ onUnmounted(() => {
         >{{ item.icon }}</button>
       </div>
       <div class="river-commands">
-        <button v-if="canFeed" type="button" @click="emit('feed')">喂一口</button>
+        <button v-if="canFeed && stop === 'home'" type="button" @click="emit('feed')">喂一口</button>
         <button v-else type="button" @click="world?.interact()">摸摸小猪</button>
         <button type="button" aria-label="回到当前站点" title="回到当前站点" @click="world?.center()"><span aria-hidden="true">◎</span></button>
         <button type="button" :aria-label="paused ? '播放场景' : '暂停场景'" :title="paused ? '播放场景' : '暂停场景'" :aria-pressed="paused" @click="paused = !paused"><span aria-hidden="true">{{ paused ? '▶' : 'Ⅱ' }}</span></button>

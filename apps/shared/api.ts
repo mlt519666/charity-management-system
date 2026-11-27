@@ -69,7 +69,7 @@ export type Privacy = {
   nickname: string; ageBand: string; donationAnonymous: boolean; plazaVisible: boolean
   interactionAllowed: boolean; revision: number
 }
-export type PlazaPost = { id: string; kind: string; body: string; state: string; reactions: number; createdAt: string }
+export type PlazaPost = { id: string; kind: string; body: string; signature: string; isPublic: boolean; state: string; reactions: number; createdAt: string }
 export type Plaza = { online: number; posts: PlazaPost[] }
 export type Support = { id: string; caseKind: string; body: string; state: string; resolution: string | null; createdAt: string }
 export type DonationTicket = { id: string; title: string; state: string; netFen: string; issuedAt: string | null }
@@ -111,7 +111,7 @@ const statusNames: Record<string, string> = {
   PARTIALLY_REFUNDED: '部分退款', REFUNDED: '已全额退款', PENDING: '待确认',
   APPLIED: '已处理', RECEIVED: '已接收', WAIT_DEP: '等待原交易', CONFLICT: '待复核', FAILED: '待复核',
   REVIEW: '待审核', WAIT_CHANNEL: '待上架', SUBMITTED: '待审核', APPROVED: '已通过', REJECTED: '已驳回',
-  VERIFIED: '已认证', PUBLISHED: '已发布', HIDDEN: '已隐藏', ACTIVE: '正常', RESTRICTED: '已冻结',
+  VERIFIED: '已认证', PUBLISHED: '已发布', HIDDEN: '已隐藏', PRIVATE: '仅自己可见', ACTIVE: '正常', RESTRICTED: '已冻结',
   REQUESTED: '待开具', ISSUED: '已开具', VOID: '已作废', INVESTIGATING: '处理中', RESOLVED: '已解决',
   WISH: '许愿', LAMP: '河灯', REPORT: '举报', QUESTION: '咨询', COMPLAINT: '投诉',
   PROGRESS: '项目进展', CLOSE: '项目结项', ADULT: '成年人', U14: '未满 14 岁', TEEN: '未成年人', UNKNOWN: '未确认',

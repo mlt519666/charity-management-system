@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
-import type { Handoff, Pig, Privacy, Project, Receipt } from '../../shared/api'
+import type { Handoff, Pig, Plaza, PlazaPost, Privacy, Project, Receipt } from '../../shared/api'
 import ProjectDisclosure from './ProjectDisclosure.vue'
 import Community from './Community.vue'
 import LocalLogin from './LocalLogin.vue'
 import RiverHero from './RiverHero.vue'
-import { pigStage, riverStations, riverStop, type RiverStop } from './riverStations'
+import { pigStage, riverStations, riverStop, type RiverStop, type RiverTarget } from './riverStations'
 import './game.css'
 
 const projects = ref<Project[]>([])
@@ -20,6 +20,13 @@ const message = ref('')
 const failure = ref('')
 const busy = ref(false)
 const stop = ref(riverStop(location.hash))
+const panel = ref<RiverStop | 'project' | 'login'>()
+const chosenProject = ref('')
+const chosenLantern = ref('')
+const publicPosts = ref<PlazaPost[]>([])
+const effect = ref<{ kind: 'WISH' | 'LAMP'; isPublic: boolean }>()
+const starPage = ref(0)
+const currentStation = computed(() => riverStations.find(item => item.id === stop.value)!)
 const meal = ref<{ delta: number; promoted: boolean }>()
 const feeding = ref(false)
 const stage = computed(() => pigStage(pig.value?.points ?? 0))
@@ -28,6 +35,12 @@ let mealTimer: number | undefined
 const highlighted = computed(() => projects.value.filter(project =>
   project.category !== 'MERIT_BOX' && (project.title + project.summary + project.organization)
     .toLowerCase().includes(projectFilter.value.trim().toLowerCase())))
+const starCount = computed(() => Math.max(1, Math.ceil(highlighted.value.length / 8)))
+const stars = computed(() => highlighted.value.slice(starPage.value * 8, starPage.value * 8 + 8)
+  .map(({ id, title }) => ({ id, label: title })))
+const lanterns = computed(() => publicPosts.value.filter(post => post.kind === 'LAMP')
+  .map(({ id, signature }) => ({ id, label: signature || '匿名河灯' })))
+const selectedProject = computed(() => projects.value.find(project => project.id === chosenProject.value))
 const meritBox = computed(() => projects.value.find(project => project.category === 'MERIT_BOX'))
 const orgUrl = import.meta.env.DEV ? 'http://127.0.0.1:5174/' : '/org/'
 const adminUrl = import.meta.env.DEV ? 'http://127.0.0.1:5175/' : '/admin/'
@@ -51,16 +64,46 @@ async function enter() {
   userProfile.value = await api<Privacy>('/me/privacy')
   await refresh()
   signedIn.value = true
+  if (panel.value === 'login') panel.value = undefined
 }
-function syncStop() { stop.value = riverStop(location.hash) }
-function navigate(id: RiverStop) {
-  if (location.hash !== '#' + id) location.hash = id
-  else document.getElementById(id)?.scrollIntoView()
+function syncStop() {
+  stop.value = riverStop(location.hash)
+  panel.value = location.hash === '#login' && !signedIn.value ? 'login' : undefined
+}
+function visit(id: RiverStop) {
+  panel.value = undefined
+  stop.value = id
+  if (location.hash !== '#' + id) history.pushState(null, '', '#' + id)
+}
+function open(target: RiverTarget) {
+  if (target.kind === 'station') {
+    if (target.id !== stop.value) visit(target.id)
+    chosenLantern.value = ''
+    panel.value = target.id
+  } else if (target.kind === 'project') {
+    if (stop.value !== 'projects') visit('projects')
+    chosenProject.value = target.id
+    panel.value = 'project'
+  } else {
+    if (stop.value !== 'lantern') visit('lantern')
+    chosenLantern.value = target.id
+    panel.value = 'lantern'
+  }
+}
+async function refreshPlaza() {
+  try { publicPosts.value = (await api<Plaza>('/plaza')).posts }
+  catch (problem) { failure.value = errorMessage(problem) }
+}
+function releasePost(kind: 'WISH' | 'LAMP', isPublic: boolean) {
+  panel.value = undefined
+  effect.value = { kind, isPublic }
 }
 onMounted(() => {
   window.addEventListener('hashchange', syncStop)
+  syncStop()
   void run(async () => {
     projects.value = await api<Project[]>('/projects')
+    void refreshPlaza()
     try { await enter() } catch (problem) {
       if (!(problem instanceof ApiError) || ![401,403].includes(problem.status)) throw problem
     }
@@ -123,25 +166,31 @@ function progress(project: Project): number {
     </header>
     <nav class="river-map" aria-label="沿河站点">
       <a v-for="item in riverStations" :key="item.id" :href="'#' + item.id"
-        :aria-current="stop === item.id ? 'location' : undefined">
+        :aria-current="stop === item.id ? 'location' : undefined" @click.prevent="visit(item.id)">
         <span aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
       </a>
+      <button v-if="!signedIn" class="secondary" type="button" @click="panel = 'login'">登录</button>
     </nav>
-    <div class="river-layout">
-    <RiverHero :stop="stop" :feeding="meal" :can-feed="canFeed" @navigate="navigate" @feed="feed" />
-    <main>
-      <section class="river-welcome">
-        <h1>星河里的<em>公益小猪</em></h1>
-        <p>沿河散步，和小猪互动，看看每一份善意去了哪里。</p>
-        <div class="river-actions"><a href="#projects">探索公益项目</a><a href="#home">我的小猪</a></div>
-      </section>
-      <p v-if="failure" class="error" role="alert">{{ failure }}</p>
-      <p v-if="message" class="notice" role="status">{{ message }}</p>
-      <LocalLogin v-if="!signedIn" @entered="run(enter)" />
-        <section id="home" class="card tint" aria-label="小猪家园">
+    <div class="river-layout river-explore">
+      <RiverHero :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns"
+        :effect="effect" @open="open" @feed="feed" />
+      <main :class="{ 'river-sheet-open': panel }">
+        <div v-if="!panel" class="river-guide">
+          <strong>{{ currentStation.landmark }}</strong>
+          <button type="button" @click="open({kind:'station', id:stop})">打开{{ currentStation.name }}</button>
+          <button v-if="stop === 'home'" class="secondary" type="button" @click="open({kind:'station', id:'privacy'})">隐私与成长</button>
+          <button v-if="stop === 'home'" class="secondary" type="button" @click="open({kind:'station', id:'receipts'})">票据与工单</button>
+        </div>
+        <div v-else class="river-sheet-heading">
+          <button class="secondary" type="button" aria-label="关闭内容，回到河岸" @click="panel = undefined">回到河岸 ×</button>
+        </div>
+        <p v-if="failure" class="error" role="alert">{{ failure }}</p>
+        <p v-if="message && panel" class="notice" role="status">{{ message }}</p>
+        <LocalLogin v-if="panel === 'login' && !signedIn" @entered="run(enter)" />
+        <section v-if="panel === 'home'" id="home" class="card tint" aria-label="小猪家园">
           <div class="eyebrow">薄荷码头</div>
           <h2>小猪家园</h2>
-          <p v-if="!pig" class="muted">登录后可领取饲料，喂养你的小猪。</p>
+          <p v-if="!pig" class="muted"><a href="#login">登录</a>后可领取饲料，喂养你的小猪。</p>
           <template v-if="pig">
             <div class="row pig-growth">
               <p class="metric">{{ pig.points }} <span>点成长值</span></p>
@@ -158,14 +207,25 @@ function progress(project: Project): number {
             <button class="secondary" :disabled="busy" @click="leave">退出用户账号</button>
           </div>
         </section>
-        <section id="projects" aria-label="公益项目">
+        <section v-if="panel === 'projects'" id="projects" aria-label="公益项目">
           <div class="card">
             <div class="eyebrow">萤火书岛</div>
             <h2>公益项目</h2>
-            <label class="field">搜索公益项目<input v-model="projectFilter" type="search" placeholder="按项目名称或组织搜索"></label>
+            <label class="field">搜索公益项目<input v-model="projectFilter" type="search" @input="starPage = 0" placeholder="按项目名称或组织搜索"></label>
             <p v-if="highlighted.length === 0" class="muted">{{ busy ? '正在加载…' : '暂无符合条件的项目' }}</p>
+            <ul class="clean star-list">
+              <li v-for="item in stars" :key="item.id"><button type="button" class="secondary"
+                @click="open({kind:'project',id:item.id})">✦ {{ item.label }}</button></li>
+            </ul>
+            <div v-if="starCount > 1" class="action">
+              <button class="secondary" :disabled="starPage === 0" @click="starPage--">前一片星空</button>
+              <button class="secondary" :disabled="starPage + 1 >= starCount" @click="starPage++">下一片星空</button>
+            </div>
           </div>
-          <article v-for="project in highlighted" :key="project.id" class="card">
+        </section>
+        <section v-if="panel === 'project' && selectedProject" aria-label="项目详情">
+          <button class="secondary" @click="panel = 'projects'">返回星星搜索</button>
+          <article v-for="project in [selectedProject]" :key="project.id" class="card">
             <div class="row"><div class="eyebrow">{{ project.organization }}</div><span class="tag">{{ statusName(project.status) }}</span></div>
             <h2>{{ project.title }}</h2>
             <p class="muted">{{ project.summary }}</p>
@@ -181,7 +241,7 @@ function progress(project: Project): number {
             <a v-else-if="!signedIn" href="#login">登录后参与模拟捐赠</a>
           </article>
         </section>
-      <section id="merit-box" class="card tint">
+      <section v-if="panel === 'merit-box'" id="merit-box" class="card tint">
         <div class="eyebrow">爱心渡口</div>
         <h2>爱心箱</h2>
         <template v-if="meritBox">
@@ -195,9 +255,9 @@ function progress(project: Project): number {
         </template>
         <p v-else class="muted">{{ busy ? '正在加载…' : '爱心箱暂未开放。' }}</p>
       </section>
-      <section id="timeline" class="card" aria-label="捐赠记录">
-        <div class="row"><h2>我的捐赠记录</h2><button class="secondary" :disabled="busy" @click="run(refresh)">刷新</button></div>
-        <p v-if="timeline.length === 0" class="muted">暂无已确认捐赠。</p>
+      <section v-if="panel === 'timeline'" id="timeline" class="card" aria-label="捐赠记录">
+        <div class="row"><h2>我的捐赠记录</h2><button v-if="signedIn" class="secondary" :disabled="busy" @click="run(refresh)">刷新</button></div>
+        <p v-if="!signedIn"><a href="#login">登录后查看捐赠记录</a></p><p v-else-if="timeline.length === 0" class="muted">暂无已确认捐赠。</p>
         <ul v-else class="clean">
           <li v-for="record in timeline" :key="record.id" class="entry row">
             <div><strong>{{ record.title }}</strong><div class="small muted">{{ statusName(record.status) }} · {{ chinaDateTime(record.paidAt) }}</div></div>
@@ -205,11 +265,10 @@ function progress(project: Project): number {
           </li>
         </ul>
       </section>
-      <Community v-if="signedIn" :projects="projects" :timeline="timeline" />
-      <template v-else>
-        <section id="plaza" class="card"><h2>广场与河灯</h2><a href="#login">登录后参与广场互动</a></section>
-        <section id="receipts" class="card"><h2>捐赠票据</h2><a href="#login">登录后查看票据</a></section>
-      </template>
+      <Community :signed-in="signedIn" :panel="panel" :projects="projects" :timeline="timeline"
+        :public-posts="publicPosts" :lantern-id="chosenLantern"
+        @refresh-public="refreshPlaza" @released="releasePost" @open="id => open({kind:'station',id})"
+        @open-lantern="id => open({kind:'lantern',id})" />
     </main>
     </div>
   </div>

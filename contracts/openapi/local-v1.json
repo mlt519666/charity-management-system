@@ -6224,6 +6224,13 @@
               "LAMP"
             ]
           },
+          "signature": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "isPublic": {
+            "type": "boolean"
+          },
           "body": {
             "type": "string"
           }
@@ -6246,6 +6253,13 @@
               "WISH",
               "LAMP"
             ]
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "isPublic": {
+            "type": "boolean"
           },
           "body": {
             "type": "string"

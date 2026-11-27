@@ -173,3 +173,50 @@ body:has(.game-shell),body:has(.game-channel){
   .river-backdrop.sky-active{animation:none}
   .game-shell progress::-webkit-progress-value{transition:none}
 }
+
+.game-shell:has(.river-explore){height:100dvh;max-width:1550px;display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}
+.game-shell:has(.river-explore) header{flex:none;padding-block:.65rem}
+.game-shell:has(.river-explore) .river-map,.river-explore .river-console{background:#18273de8}
+.game-shell:has(.river-explore) .river-map{position:relative;flex:none;border-radius:22px}
+.game-shell:has(.river-explore) .river-map a,.river-explore .river-console button{border-radius:999px}
+.river-explore{
+  position:relative;display:grid;grid-template-columns:auto;grid-template-rows:minmax(0,1fr);
+  grid-template-areas:"world";flex:1;min-height:0;padding-bottom:.65rem;gap:0;
+}
+.river-explore .river-rail{position:relative;top:auto;height:100%;display:flex;flex-direction:column;background:#111d2e0a}
+.river-explore .river-view{flex:1;height:auto;min-height:0}
+.river-explore .river-backdrop::after{background:linear-gradient(180deg,#13172d47,transparent 44%,#0f1b3166)}
+.river-explore .river-view::before{background:linear-gradient(0deg,#111b307f,transparent 22%,transparent 84%,#111b3070)}
+.river-explore main{
+  position:absolute;z-index:3;left:1rem;top:4.6rem;width:min(350px,36%);max-height:calc(100% - 9rem);
+  min-height:0;height:auto;overflow:auto;overscroll-behavior-y:contain;padding:0 .28rem .25rem 0;
+  pointer-events:none;
+}
+.river-explore main > *{pointer-events:auto}
+.river-explore main .card{background:#18263af2;border-color:#6b9aa273;border-radius:19px}
+.river-explore .river-guide{
+  display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;max-width:fit-content;
+  padding:.6rem;border-radius:15px;background:#17263bdc;border:1px solid #6b9aa273;
+}
+.river-guide strong{display:none}
+.river-guide button{padding:.4rem .62rem;border-radius:999px;font-size:.75rem}
+.river-sheet-heading{position:sticky;top:0;z-index:1;margin-bottom:.5rem}
+.river-sheet-heading button{border:1px solid #6a8ca5;border-radius:999px;font-size:.8rem}
+.river-explore h2,.river-explore .river-place strong{
+  font-family:"STKaiti","KaiTi","Noto Serif SC","SimSun",serif;letter-spacing:.035em;font-weight:700;
+}
+.river-explore main .star-list{display:grid;gap:.3rem}
+.river-explore main .star-list button{text-align:left;padding:.45rem .7rem}
+.river-explore .river-tip,.river-explore .river-reaction{font-weight:650}
+@media(max-width:720px){
+  .river-explore{padding-bottom:.5rem}
+  .river-explore main:not(.river-sheet-open){
+    top:auto;bottom:4.25rem;left:.5rem;width:calc(100% - 1rem);max-height:30%;padding:0;
+  }
+  .river-explore main.river-sheet-open{
+    top:auto;bottom:4.2rem;left:.4rem;width:calc(100% - .8rem);max-height:min(52%,450px);
+    padding:.45rem;background:#142339f0;border:1px solid #6a91a5;border-radius:16px;
+  }
+  .river-explore .river-tip,.river-explore .river-reaction{bottom:3.75rem}
+  .game-shell:has(.river-explore) .river-map{margin-block:.35rem}
+}

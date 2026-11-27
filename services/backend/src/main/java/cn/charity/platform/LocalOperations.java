@@ -27,8 +27,8 @@ public class LocalOperations {
     public record Privacy(String nickname, String ageBand, boolean donationAnonymous, boolean plazaVisible,
                           boolean interactionAllowed, long revision) {}
     public record PrivacyInput(boolean donationAnonymous, boolean plazaVisible, boolean interactionAllowed, long revision) {}
-    public record PostInput(String kind,String body) {}
-    public record Post(String id,String kind,String body,String state,long reactions,OffsetDateTime createdAt) {}
+    public record PostInput(String kind,String body,String signature,Boolean isPublic) {}
+    public record Post(String id,String kind,String body,String signature,boolean isPublic,String state,long reactions,OffsetDateTime createdAt) {}
     public record ReportInput(String kind,String body,UUID projectId,UUID postId) {}
     public record Report(String id,String caseKind,String body,String state,String resolution,OffsetDateTime createdAt) {}
     public record Resolve(String state,String resolution) {}
@@ -44,7 +44,7 @@ public class LocalOperations {
     record DonationTarget(String sourceHandoffId,long paidFen,long refundedFen) {}
 
     private static final String POSTS = """
-        SELECT p.id,p.kind,p.body,p.state,p.created_at,
+        SELECT p.id,p.kind,p.body,p.signature,p.is_public,IF(p.is_public,p.state,'PRIVATE') state,p.created_at,
                (SELECT COUNT(*) FROM plaza_reaction r WHERE r.post_id=p.id) reactions
         FROM plaza_post p
         """;
@@ -114,13 +114,13 @@ public class LocalOperations {
     }
 
     public List<Post> posts(UUID user,boolean staff) {
-        if (staff) return db.sql(POSTS+" ORDER BY (p.state='SUBMITTED') DESC,p.created_at DESC,p.id LIMIT 100")
+        if (staff) return db.sql(POSTS+" WHERE p.is_public ORDER BY (p.state='SUBMITTED') DESC,p.created_at DESC,p.id LIMIT 100")
             .query(Post.class).list();
         if (user!=null) return db.sql(POSTS+" WHERE p.user_id=:id ORDER BY p.created_at DESC,p.id LIMIT 50")
             .param("id",user.toString()).query(Post.class).list();
         return db.sql(POSTS+"""
             JOIN app_user u ON u.id=p.user_id AND u.status='ACTIVE'
-            WHERE p.state='PUBLISHED' AND (p.kind='WISH' OR p.published_at>NOW(6)-INTERVAL 24 HOUR)
+            WHERE p.is_public AND p.state='PUBLISHED' AND (p.kind='WISH' OR p.published_at>NOW(6)-INTERVAL 24 HOUR)
             ORDER BY p.published_at DESC,p.id LIMIT 60
             """).query(Post.class).list();
     }
@@ -133,10 +133,14 @@ public class LocalOperations {
             throw ApiException.invalid("POST_KIND_INVALID","请选择许愿或河灯");
         }
         String body=ProjectWorkflow.required(input.body(),300,"内容");
+        String signature=input.signature()==null?"":input.signature().strip();
+        if (signature.length()>36) throw ApiException.invalid("SIGNATURE_TOO_LONG","署名最多 36 个字符");
+        boolean isPublic=!Boolean.FALSE.equals(input.isPublic());
         String id=UUID.randomUUID().toString();
-        db.sql("INSERT INTO plaza_post(id,user_id,kind,body) VALUES(:id,:user,:kind,:body)")
-            .param("id",id).param("user",user.toString()).param("kind",input.kind()).param("body",body).update();
-        return Map.of("id",id,"state","SUBMITTED");
+        db.sql("INSERT INTO plaza_post(id,user_id,kind,body,signature,is_public) VALUES(:id,:user,:kind,:body,:signature,:public)")
+            .param("id",id).param("user",user.toString()).param("kind",input.kind()).param("body",body)
+            .param("signature",signature).param("public",isPublic).update();
+        return Map.of("id",id,"state",isPublic?"SUBMITTED":"PRIVATE");
     }
 
     @Transactional
@@ -146,7 +150,7 @@ public class LocalOperations {
         int found=db.sql("""
             INSERT INTO plaza_reaction(post_id,user_id)
             SELECT p.id,:user FROM plaza_post p JOIN app_user u ON u.id=p.user_id
-            WHERE p.id=:id AND p.state='PUBLISHED' AND u.status='ACTIVE'
+            WHERE p.id=:id AND p.is_public AND p.state='PUBLISHED' AND u.status='ACTIVE'
               AND (p.kind='WISH' OR p.published_at>NOW(6)-INTERVAL 24 HOUR)
             ON DUPLICATE KEY UPDATE plaza_reaction.user_id=plaza_reaction.user_id
             """).param("user",user.toString()).param("id",post.toString()).update();
@@ -162,7 +166,7 @@ public class LocalOperations {
         String expected=hide?"PUBLISHED":"SUBMITTED";
         int changed=db.sql("""
             UPDATE plaza_post SET state=:state,published_at=IF(:approve,NOW(6),published_at)
-            WHERE id=:id AND state=:expected
+            WHERE id=:id AND is_public AND state=:expected
             """).param("state",state).param("approve",approve).param("id",post.toString()).param("expected",expected).update();
         if (changed!=1) throw ApiException.conflict("POST_STATE_INVALID","该内容已处理或不可下架");
         audit.audit(actor,"CONTENT_MODERATED",post.toString(),state);
@@ -178,7 +182,7 @@ public class LocalOperations {
         if (project!=null) db.sql("SELECT id FROM project WHERE id=:id AND published_revision IS NOT NULL")
             .param("id",project).query(String.class).optional().orElseThrow(ApiException::missing);
         String post=input.postId()==null?null:input.postId().toString();
-        if (post!=null) db.sql("SELECT id FROM plaza_post WHERE id=:id AND state='PUBLISHED'")
+        if (post!=null) db.sql("SELECT id FROM plaza_post WHERE id=:id AND is_public AND state='PUBLISHED'")
             .param("id",post).query(String.class).optional().orElseThrow(ApiException::missing);
         db.sql("""
             INSERT INTO support_ticket(requester_id,project_id,post_id,case_kind,state,body)

@@ -236,6 +236,7 @@ onMounted(assumeRole)
         <section class="card"><h2>内容审核</h2><p v-if="!content.length" class="muted">暂无待审核内容。</p>
           <div v-for="entry in content" :key="entry.id" class="record">
             <div class="row"><strong>{{ statusName(entry.kind) }}</strong><span class="tag">{{ statusName(entry.state) }}</span></div><p>{{ entry.body }}</p>
+            <p v-if="entry.signature" class="small muted">署名 {{ entry.signature }}</p>
             <div class="action">
               <button v-if="entry.state === 'SUBMITTED'" :disabled="loading" @click="review('/admin/content/' + entry.id + '/review','APPROVE','')">发布</button>
               <button v-if="entry.state === 'SUBMITTED'" class="secondary" :disabled="loading" @click="review('/admin/content/' + entry.id + '/review','REJECT','')">驳回</button>

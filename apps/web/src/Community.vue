@@ -1,11 +1,20 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
-import type { DonationTicket, FeedEntry, GrowthRule, Plaza, PlazaPost, Privacy, Project, Receipt, Support } from '../../shared/api'
+import type { DonationTicket, FeedEntry, GrowthRule, PlazaPost, Privacy, Project, Receipt, Support } from '../../shared/api'
 
-const props = defineProps<{ projects: Project[]; timeline: Receipt[] }>()
+import type { RiverStop } from './riverStations'
+
+const props = defineProps<{ projects: Project[]; timeline: Receipt[]; signedIn: boolean
+  panel?: RiverStop | 'project' | 'login'; publicPosts: PlazaPost[]; lanternId: string }>()
+const emit = defineEmits<{ refreshPublic: []; released: [kind: 'WISH' | 'LAMP', isPublic: boolean]; open: [id: RiverStop]; openLantern: [id: string] }>()
+const wishFilter = ref('')
+const kind = computed(() => props.panel === 'wish' ? 'WISH' : 'LAMP')
+const activeLantern = computed(() => props.publicPosts.find(item => item.kind === 'LAMP' && item.id === props.lanternId))
+const publishedLanterns = computed(() => props.publicPosts.filter(item => item.kind === 'LAMP'))
+const wishes = computed(() => props.publicPosts.filter(item => item.kind === 'WISH' &&
+  (item.body + ' ' + item.signature).toLowerCase().includes(wishFilter.value.trim().toLowerCase())))
 const privacy = ref<Privacy>()
-const plaza = ref<Plaza>({ online: 0, posts: [] })
 const posts = ref<PlazaPost[]>([])
 const reports = ref<Support[]>([])
 const tickets = ref<DonationTicket[]>([])
@@ -14,10 +23,10 @@ const rule = ref<GrowthRule>()
 const busy = ref(false)
 const failure = ref('')
 const message = ref('')
-const present = ref(false)
-const entry = reactive({ kind: 'WISH', body: '' })
+
+const entry = reactive({ body: '', signature: '', isPublic: false })
 const report = reactive({ kind: 'QUESTION', body: '', projectId: '', postId: '' })
-let heartbeat: number | undefined
+
 
 async function run(action: () => Promise<void>, success = '') {
   if (busy.value) return
@@ -30,13 +39,12 @@ async function run(action: () => Promise<void>, success = '') {
 }
 
 async function refresh() {
-  const [profile, square, ownPosts, inbox, applications, feeds, growth] = await Promise.all([
-    api<Privacy>('/me/privacy'), api<Plaza>('/plaza'), api<PlazaPost[]>('/me/posts'),
+  const [profile, ownPosts, inbox, applications, feeds, growth] = await Promise.all([
+    api<Privacy>('/me/privacy'), api<PlazaPost[]>('/me/posts'),
     api<Support[]>('/me/support'), api<DonationTicket[]>('/me/tickets'),
     api<FeedEntry[]>('/me/pig/feeding'), api<GrowthRule>('/growth-rules'),
   ])
   privacy.value = profile
-  plaza.value = square
   posts.value = ownPosts
   reports.value = inbox
   tickets.value = applications
@@ -47,38 +55,28 @@ async function refresh() {
 function setPrivacy() {
   return run(async () => {
     privacy.value = await api<Privacy>('/me/privacy', {method: 'PUT', body: JSON.stringify(privacy.value)})
-    if (!privacy.value.plazaVisible) present.value = false
-    plaza.value = await api<Plaza>('/plaza')
   }, '隐私设置已保存。')
 }
-
-function togglePresence() {
+function submitPost() {
+  const submittedKind = kind.value
+  const isPublic = entry.isPublic
   return run(async () => {
-    if (present.value) {
-      await post('/plaza/leave')
-      present.value = false
-    } else {
-      await post('/plaza/enter')
-      present.value = Boolean(privacy.value?.plazaVisible)
-    }
-    plaza.value = await api<Plaza>('/plaza')
+    await post('/plaza/posts', { ...entry, kind: submittedKind })
+    entry.body = ''
+    entry.signature = ''
+    entry.isPublic = false
+    emit('released', submittedKind, isPublic)
+    try { posts.value = await api<PlazaPost[]>('/me/posts') } catch { /* The submission already succeeded. */ }
   })
 }
-function submitPost() {
-  return run(async () => {
-    await post('/plaza/posts', entry)
-    entry.body = ''
-    posts.value = await api<PlazaPost[]>('/me/posts')
-  }, '已提交内容审核。')
-}
 function like(id: string) {
-  return run(async () => { await post('/plaza/posts/' + id + '/react'); plaza.value = await api<Plaza>('/plaza') })
+  return run(async () => { await post('/plaza/posts/' + id + '/react'); emit('refreshPublic') })
 }
 function reportPost(id: string) {
   report.kind = 'REPORT'
   report.postId = id
   report.projectId = ''
-  window.location.hash = 'support'
+  emit('open', 'receipts')
 }
 function sendReport() {
   return run(async () => {
@@ -105,51 +103,84 @@ function download(title: string,id: string,amount: string,time: string,kind: str
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-onMounted(() => {
-  void run(refresh)
-  heartbeat = window.setInterval(() => {
-    if (present.value && document.visibilityState === 'visible') {
-      void post<{online:number}>('/plaza/enter')
-        .then(result => { plaza.value.online = result.online })
-        .catch(() => { present.value = false })
-    }
-  }, 30_000)
+watch(() => props.signedIn, signedIn => {
+  if (signedIn) void run(refresh)
+  else {
+    privacy.value = undefined
+    posts.value = []
+    reports.value = []
+    tickets.value = []
+    history.value = []
+    entry.body = ''
+    entry.signature = ''
+    entry.isPublic = false
+  }
 })
-onUnmounted(() => window.clearInterval(heartbeat))
+watch(() => props.panel, panel => {
+  failure.value = ''
+  message.value = ''
+  if (panel === 'wish' || panel === 'lantern') {
+    entry.body = ''
+    entry.signature = ''
+    entry.isPublic = false
+    emit('refreshPublic')
+  }
+  if (panel === 'privacy' && props.signedIn) void run(refresh)
+})
 </script>
 
 <template>
-  <p v-if="failure" class="error" role="alert">{{ failure }}</p>
-  <p v-if="message" class="notice" role="status">{{ message }}</p>
-  <section id="plaza" class="card">
-    <div class="row"><h2>公益广场</h2><span class="tag">公开在线 {{ plaza.online }} 只小猪</span></div>
-    <div class="action">
-      <button v-if="privacy?.plazaVisible" class="secondary" :disabled="busy" @click="togglePresence">{{ present ? '离开广场' : '进入广场' }}</button>
-      <a v-else href="#privacy">开启在线可见</a><a href="#merit-box">查看公益功德箱</a>
-      <button class="secondary" :disabled="busy" @click="run(refresh)">刷新广场</button>
-    </div>
-    <form @submit.prevent="submitPost">
-      <div class="form-grid">
-        <label class="field">互动方式<select v-model="entry.kind"><option value="WISH">许愿树</option><option value="LAMP">放河灯</option></select></label>
-        <label class="field wide">内容<textarea v-model.trim="entry.body" maxlength="300" required></textarea></label>
+  <p v-if="failure && panel" class="error" role="alert">{{ failure }}</p>
+  <p v-if="message && panel" class="notice" role="status">{{ message }}</p>
+  <section v-if="panel === 'wish' || panel === 'lantern'" class="card riverside-post">
+    <h2>{{ panel === 'wish' ? '许愿树' : activeLantern ? '漂来的河灯' : '放一盏河灯' }}</h2>
+    <article v-if="activeLantern" class="record">
+      <p>{{ activeLantern.body }}</p>
+      <p class="muted">{{ activeLantern.signature || '匿名' }}</p>
+      <div v-if="signedIn" class="action">
+        <button class="secondary" :disabled="busy || !privacy?.interactionAllowed" @click="like(activeLantern.id)">点赞（{{ activeLantern.reactions }}）</button>
+        <button class="secondary" @click="reportPost(activeLantern.id)">举报</button>
       </div>
-      <button :disabled="busy || !privacy?.interactionAllowed">提交审核</button>
-      <span v-if="!privacy?.interactionAllowed" class="small muted"> 可在隐私设置开启互动。</span>
-    </form>
-    <details v-if="posts.length" class="record"><summary>我的互动审核</summary>
-      <p v-for="item in posts" :key="item.id">{{ statusName(item.kind) }} · {{ item.body }} · {{ statusName(item.state) }}</p>
-    </details>
-    <p v-if="!plaza.posts.length" class="record muted">暂无已公开的许愿或河灯。</p>
-    <article v-for="item in plaza.posts" :key="item.id" class="record">
-      <div class="row"><strong>{{ statusName(item.kind) }}</strong><span class="muted small">{{ chinaDateTime(item.createdAt) }}</span></div>
-      <p>{{ item.body }}</p>
-      <div class="action">
-        <button class="secondary" :disabled="busy || !privacy?.interactionAllowed" @click="like(item.id)">点赞（{{ item.reactions }}）</button>
-        <button class="secondary" @click="reportPost(item.id)">举报</button>
-      </div>
+      <button class="secondary" @click="emit('open','lantern')">放自己的河灯</button>
     </article>
+    <template v-else>
+      <form v-if="signedIn" @submit.prevent="submitPost">
+        <label class="field">内容<textarea v-model.trim="entry.body" maxlength="300" required></textarea></label>
+        <label class="field">署名<input v-model.trim="entry.signature" maxlength="36" placeholder="留空则匿名"></label>
+        <label class="check"><input v-model="entry.isPublic" type="checkbox"> 审核通过后公开</label>
+        <div class="action">
+          <button :disabled="busy || !privacy?.interactionAllowed">{{ panel === 'wish' ? '放飞心愿' : '放入河流' }}</button>
+          <button v-if="!privacy?.interactionAllowed" class="secondary" type="button" @click="emit('open','privacy')">开启互动权限</button>
+        </div>
+      </form>
+      <p v-else><a href="#login">登录后留下自己的{{ panel === 'wish' ? '心愿' : '河灯' }}</a></p>
+      <details v-if="posts.some(item => item.kind === kind)" class="record"><summary>我的{{ panel === 'wish' ? '心愿' : '河灯' }}</summary>
+        <p v-for="item in posts.filter(post => post.kind === kind)" :key="item.id">{{ item.body }} · {{ statusName(item.state) }}</p>
+      </details>
+      <template v-if="panel === 'wish'">
+        <label class="field record">搜索公开心愿<input type="search" v-model="wishFilter" placeholder="按内容或署名搜索"></label>
+        <p v-if="!wishes.length" class="muted">没有符合条件的公开心愿。</p>
+        <article v-for="item in wishes" :key="item.id" class="record">
+          <p>{{ item.body }}</p><p class="muted small">{{ item.signature || '匿名' }} · {{ chinaDateTime(item.createdAt) }}</p>
+          <div v-if="signedIn" class="action">
+            <button class="secondary" :disabled="busy || !privacy?.interactionAllowed" @click="like(item.id)">点赞（{{ item.reactions }}）</button>
+            <button class="secondary" @click="reportPost(item.id)">举报</button>
+          </div>
+        </article>
+      </template>
+      <template v-else>
+        <p class="small muted">点击水面的河灯可阅读已公开内容。</p>
+        <details v-if="publishedLanterns.length" class="record"><summary>水面上的公开河灯</summary>
+          <ul class="clean star-list">
+            <li v-for="item in publishedLanterns" :key="item.id"><button type="button" class="secondary"
+              @click="emit('openLantern',item.id)">◇ {{ item.signature || '匿名河灯' }}</button></li>
+          </ul>
+        </details>
+      </template>
+    </template>
   </section>
-  <div class="grid">
+  <p v-if="!signedIn && (panel === 'privacy' || panel === 'receipts')" class="card"><a href="#login">登录后查看此处内容</a></p>
+  <div v-if="signedIn && panel === 'privacy'">
     <section id="privacy" class="card">
       <h2>隐私设置</h2>
       <form v-if="privacy" @submit.prevent="setPrivacy">
@@ -169,7 +200,7 @@ onUnmounted(() => window.clearInterval(heartbeat))
       <div v-for="item in history" :key="item.id" class="record row"><span>免费喂养 +{{ item.points }}</span><span class="muted small">{{ chinaDateTime(item.occurredAt) }}</span></div>
     </section>
   </div>
-  <section id="receipts" class="card">
+  <div v-if="signedIn && panel === 'receipts'"><section id="receipts" class="card">
     <div class="row"><h2>捐赠证书与演示票据</h2><button class="secondary" :disabled="busy" @click="run(refresh)">刷新票据</button></div>
     <p v-if="!props.timeline.some(item => item.netFen !== '0')" class="muted">有确认且仍有净额的捐赠后可申请。</p>
     <div v-for="item in props.timeline.filter(row => row.netFen !== '0')" :key="item.id" class="record row">
@@ -199,4 +230,5 @@ onUnmounted(() => window.clearInterval(heartbeat))
       <p>{{ item.body }}</p><p v-if="item.resolution" class="muted">{{ item.resolution }}</p>
     </div>
   </section>
+  </div>
 </template>

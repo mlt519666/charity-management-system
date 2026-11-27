@@ -1,7 +1,7 @@
 import * as THREE from 'three'
-import { riverStations, type RiverStop } from './riverStations'
+import { riverStations, type RiverStop, type RiverTarget } from './riverStations'
+import { buildScenery, riverX } from './riverScenery'
 
-const bankZ = (x: number) => 1.4 + Math.sin((x - 3.05) * 0.17) * 1.7
 type FeedingEffect = { delta: number; promoted: boolean }
 
 const waterVertex = `
@@ -17,16 +17,17 @@ const waterFragment = `
   void main() {
     float x = world.x;
     float z = world.z;
+    float center = 2.5 * sin(-z * 0.114) + 1.4 * sin(-z * 0.049);
     float wave = sin(x * 1.2 + z * 4.6 + time * 1.6) +
       sin(x * 2.8 - z * 5.1 - time * 1.1) * 0.54;
     float ribbons = pow(0.5 + 0.5 * sin(wave * 1.6 + z * 2.0), 8.0);
     float chop = pow(0.5 + 0.5 * sin(x * 9.0 + z * 16.0 - time * 3.4 + wave), 18.0);
-    float reflection = exp(-abs(x + z * 0.37 + 2.2 + wave * 0.33) * 0.25);
+    float reflection = exp(-abs(x - center + wave * 0.33) * 0.50);
     vec3 color = mix(vec3(0.016, 0.058, 0.122), vec3(0.018, 0.24, 0.29),
       0.40 + 0.26 * sin(x * 0.20 - z * 0.24 + wave * 0.12));
     color += vec3(0.06, 0.34, 0.36) * ribbons * (0.32 + 0.56 * reflection);
     color += mix(vec3(0.05, 0.26, 0.37), vec3(0.41, 0.49, 0.31), reflection) * chop * reflection;
-    float mist = 1.0 - smoothstep(-17.0, -5.0, z);
+    float mist = smoothstep(19.0, 58.0, cameraPosition.z - z);
     gl_FragColor = vec4(mix(color, vec3(0.12, 0.19, 0.30), mist * 0.55), 1.0);
     #include <colorspace_fragment>
   }
@@ -160,7 +161,7 @@ function makePig() {
 export function createRiverWorld(
   host: HTMLDivElement,
   surface: HTMLDivElement | undefined,
-  onStation: (station: RiverStop) => void,
+  onTarget: (target: RiverTarget) => void,
   onInteraction: () => void,
   onContextLost: () => void,
 ) {
@@ -180,156 +181,20 @@ export function createRiverWorld(
   const rim = new THREE.DirectionalLight(0x65ffe1, 1.9)
   rim.position.set(6, 3, -3)
   scene.add(moonlight, rim)
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(145, 46),
-    new THREE.ShaderMaterial({ uniforms: { time: { value: 0 } }, vertexShader: waterVertex, fragmentShader: waterFragment }))
-  water.rotation.x = -Math.PI / 2
-  water.position.set(24, -0.30, -2)
-  scene.add(water)
-
-  const bank = new THREE.Mesh(new THREE.CylinderGeometry(5, 4.5, 0.75, 64),
-    [new THREE.MeshStandardMaterial({ color: 0x1b5b56 }), new THREE.MeshStandardMaterial({ color: 0x234b4b }),
-      new THREE.MeshStandardMaterial({ color: 0x163038 })])
-  bank.scale.set(1.31, 1, 0.82)
-  bank.position.set(3.1, -0.29, 1.4)
-  scene.add(bank)
-  const shore = new THREE.Shape()
-  shore.moveTo(5, -(bankZ(5) - 2.8))
-  for (let x = 6; x <= 56; x++) shore.lineTo(x, -(bankZ(x) - 2.8))
-  shore.quadraticCurveTo(59, -bankZ(56), 56, -(bankZ(56) + 2.8))
-  for (let x = 55; x >= 5; x--) shore.lineTo(x, -(bankZ(x) + 2.8))
-  shore.closePath()
-  const shoreline = new THREE.Mesh(new THREE.ExtrudeGeometry(shore, { depth: 0.46, bevelEnabled: false }), [
-    new THREE.MeshStandardMaterial({ color: 0x234b4b }),
-    new THREE.MeshStandardMaterial({ color: 0x1b5b56 }),
-  ])
-  shoreline.position.y = -0.378
-  shoreline.rotation.x = -Math.PI / 2
-  scene.add(shoreline)
-  const random = seededRandom(68)
-  const rockGeometry = new THREE.DodecahedronGeometry(1, 0)
-  const rockMaterial = new THREE.MeshStandardMaterial({ color: 0x5d6e85, roughness: 0.95 })
-  const blossom = new THREE.MeshBasicMaterial({ color: 0xf9ba76 })
-  const stem = new THREE.MeshStandardMaterial({ color: 0x59a484 })
-  const blossomGeometry = new THREE.IcosahedronGeometry(0.115)
-  const stalkGeometry = new THREE.CylinderGeometry(0.026, 0.035, 0.32, 5)
-  const twigGeometry = new THREE.CylinderGeometry(0.075, 0.13, 1.6, 6)
-  const needlesGeometry = new THREE.ConeGeometry(0.6, 1.25, 7)
-  const wood = new THREE.MeshStandardMaterial({ color: 0x44364a })
-  const needles = [0x245f5a, 0x2a786b, 0x479884].map(color => new THREE.MeshStandardMaterial({ color }))
-  function tree(x: number, z: number, scale: number, level: number) {
-    const group = new THREE.Group()
-    const twig = new THREE.Mesh(twigGeometry, wood)
-    twig.position.y = 0.8
-    group.add(twig)
-    needles.forEach((material, index) => {
-      const layer = new THREE.Mesh(needlesGeometry, material)
-      layer.position.y = 0.95 + index * 0.51
-      layer.scale.setScalar(1 - index * 0.16)
-      group.add(layer)
-    })
-    group.position.set(x, level, z)
-    group.scale.setScalar(scale)
-    group.rotation.y = random() * 6
-    scene.add(group)
-  }
-  const horizon = new THREE.Mesh(new THREE.PlaneGeometry(145, 7),
-    new THREE.MeshBasicMaterial({ color: 0x24334a }))
-  horizon.rotation.x = -Math.PI / 2
-  horizon.position.set(24, -0.24, -22)
-  scene.add(horizon)
-  for (let i = 0; i < 57; i++) {
-    const x = -28 + i * 2.1 + random()
-    const z = -15.5 - random() * 4.2
-    tree(x, z, 0.45 + random() * 0.9, -0.24)
-  }
-  for (let i = 0; i < 34; i++) {
-    const angle = i / 34 * Math.PI * 2
-    const x = 3.1 + Math.cos(angle) * (5.9 + random() * 0.35)
-    const z = 1.4 + Math.sin(angle) * (3.72 + random() * 0.28)
-    const stone = new THREE.Mesh(rockGeometry, rockMaterial)
-    stone.position.set(x, -0.01, z)
-    stone.rotation.set(random(), random() * 6, random())
-    const size = 0.15 + random() * 0.28
-    stone.scale.set(size * 1.5, size * 0.72, size)
-    scene.add(stone)
-    if (i % 4 === 0 && z < 3.2) tree(x * 0.91 + 0.27, z * 0.91, 0.6 + random() * 0.46, 0.08)
-    const flower = new THREE.Mesh(blossomGeometry, blossom)
-    const stalk = new THREE.Mesh(stalkGeometry, stem)
-    flower.position.set(x * 0.83 + 0.52, 0.35, z * 0.83 + 0.24)
-    stalk.position.copy(flower.position).y = 0.21
-    scene.add(flower, stalk)
-  }
-  for (let i = 0; i < 49; i++) {
-    const x = 9 + i
-    const z = bankZ(x) + (i % 2 ? -2.55 : 2.55)
-    const stone = new THREE.Mesh(rockGeometry, rockMaterial)
-    const size = 0.16 + random() * 0.24
-    stone.position.set(x, -0.015, z)
-    stone.rotation.y = random() * 6
-    stone.scale.set(size * 1.6, size * 0.8, size)
-    scene.add(stone)
-    if (i % 4 === 1) tree(x, z, 0.5 + random() * 0.45, 0.08)
-  }
-  const stationMeshes = riverStations.map(({ id, x, color }, index) => {
-    const group = new THREE.Group()
-    const post = new THREE.Mesh(twigGeometry, wood)
-    post.position.y = 0.8
-    const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.34), new THREE.MeshStandardMaterial({
-      color, emissive: color, emissiveIntensity: 0.62,
-    }))
-    lantern.position.y = 1.85
-    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.033, 6, 20), new THREE.MeshBasicMaterial({ color }))
-    trim.rotation.x = Math.PI / 2
-    trim.position.y = 1.85
-    group.add(post, lantern, trim)
-    group.position.set(x + 1.4, 0.085, bankZ(x + 1.4) - 1.65 - (index % 2) * 0.22)
-    scene.add(group)
-    return { id, group, lantern, trim }
+  const water = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 } }, vertexShader: waterVertex, fragmentShader: waterFragment,
+    side: THREE.DoubleSide,
   })
-  const book = new THREE.BoxGeometry(0.98, 0.16, 0.66)
-  const storyColors = [0xf5af74, 0x63dacc, 0xbe93e3].map(color =>
-    new THREE.MeshStandardMaterial({ color, roughness: 0.65 }))
-  for (let i = 0; i < 3; i++) {
-    const volume = new THREE.Mesh(book, storyColors[i])
-    volume.position.set(12.8 + i * 0.06, 0.17 + i * 0.16, bankZ(12.8) + 1.48)
-    volume.rotation.y = i * 0.25
-    scene.add(volume)
-  }
-  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.62, 0.65), storyColors[2])
-  crate.position.set(21.7, 0.40, bankZ(21.7) + 1.35)
-  const heartSides = new THREE.Shape()
-  heartSides.moveTo(0, -0.21)
-  heartSides.bezierCurveTo(-0.10, -0.12, -0.34, 0.06, -0.22, 0.20)
-  heartSides.quadraticCurveTo(-0.12, 0.31, 0, 0.18)
-  heartSides.quadraticCurveTo(0.12, 0.31, 0.22, 0.20)
-  heartSides.bezierCurveTo(0.34, 0.06, 0.10, -0.12, 0, -0.21)
-  const heart = new THREE.Mesh(new THREE.ShapeGeometry(heartSides), new THREE.MeshBasicMaterial({ color: 0xffa9bd }))
-  heart.position.set(0, 0.01, 0.326)
-  crate.add(heart)
-  scene.add(crate)
-  const lanternBase = new THREE.CylinderGeometry(0.27, 0.34, 0.09, 8)
-  const lanternSilk = new THREE.CylinderGeometry(0.19, 0.23, 0.34, 8)
-  const silk = new THREE.MeshBasicMaterial({ color: 0xffcb85 })
-  const driftLanterns = Array.from({ length: 8 }, (_, i) => {
-    const group = new THREE.Group()
-    const flame = new THREE.Mesh(lanternSilk, silk)
-    flame.position.y = 0.18
-    group.add(new THREE.Mesh(lanternBase, wood), flame)
-    group.position.set(26 + i * 1.35, -0.24, 4.3 + (i % 3) * 0.8)
-    scene.add(group)
-    return group
-  })
-  const moon = new THREE.Mesh(new THREE.SphereGeometry(0.54, 28, 18),
-    new THREE.MeshBasicMaterial({ color: 0xffdb9d, fog: false }))
-  moon.position.set(-3.1, 2.85, -15.1)
-  scene.add(moon)
-  const stars = makeSparkles(460, r => [r() * 110 - 31, 1.4 + r() * 13, -20 + r() * 8], 140)
-  const fireflies = makeSparkles(170, r => [r() * 77 - 10, 0.6 + r() * 3.9, r() * 14 - 9], 235)
-  scene.add(stars, fireflies)
+  const scenery = buildScenery(scene,water)
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(0.69, 24, 16),
+    new THREE.MeshBasicMaterial({ color: 0xffdfa5, fog: false }))
+  const stars = makeSparkles(265, r => [r()*74-37,2+r()*20,-42+r()*12],140)
+  const fireflies = makeSparkles(75, r => [r()*25-12.5,0.5+r()*4,r()*35-24],235)
+  scene.add(moon,stars,fireflies)
 
   const pig = makePig()
-  pig.root.position.set(3.05, 0.085, 1.32)
-  pig.root.rotation.y = -0.28
+  pig.root.position.set(riverX(4) + 7.2, 0.085, -4)
+  pig.root.rotation.y = 0.36
   pig.root.scale.setScalar(1.42)
   scene.add(pig.root)
   const glintGeometry = new THREE.OctahedronGeometry(0.13)
@@ -385,8 +250,9 @@ export function createRiverWorld(
   let previous = performance.now()
   let frame = 0
   function aim(x: number, z: number) {
-    const nextX = THREE.MathUtils.clamp(x, -1.8, 53)
-    target.set(nextX, target.y, THREE.MathUtils.clamp(z, bankZ(nextX) - 1.85, bankZ(nextX) + 1.85))
+    const distance = Math.max(0,-z)
+    const center = riverX(distance)
+    target.set(THREE.MathUtils.clamp(x,center+3.95,center+9.1),target.y,-distance)
     if (paused) {
       pig.root.rotation.y = Math.atan2(target.x - pig.root.position.x, target.z - pig.root.position.z)
       pig.root.position.copy(target)
@@ -398,7 +264,7 @@ export function createRiverWorld(
     activeStation = id
     const station = riverStations.find(stop => stop.id === id)!
     flight = true
-    aim(station.x, bankZ(station.x))
+    aim(riverX(station.distance) + 7.2, -station.distance)
   }
   function interact() {
     greeting = 1
@@ -409,9 +275,13 @@ export function createRiverWorld(
     const box = renderer.domElement.getBoundingClientRect()
     pointer.set(((clientX - box.left) / box.width) * 2 - 1, -((clientY - box.top) / box.height) * 2 + 1)
     raycaster.setFromCamera(pointer, camera)
-    if (raycaster.intersectObject(pig.root, true).length) { interact(); return }
-    const station = stationMeshes.find(stop => raycaster.intersectObject(stop.group, true).length)
-    if (station) { onStation(station.id); return }
+    const pigHit = raycaster.intersectObject(pig.root, true)[0]
+    const object = raycaster.intersectObjects(scenery.pickables,false)[0]?.object
+    if (object && (!pigHit || raycaster.ray.origin.distanceTo(object.getWorldPosition(hit)) < pigHit.distance)) {
+      onTarget(object.userData.target as RiverTarget)
+      return
+    }
+    if (pigHit) { interact(); return }
     flight = false
     if (raycaster.ray.intersectPlane(plane, hit)) aim(hit.x, hit.z)
   }
@@ -422,17 +292,17 @@ export function createRiverWorld(
     const width = visible?.width || full.width
     const height = visible?.height || full.height
     const narrow = width < 500
-    const scale = Math.max(height / 8.3, width / 13.5)
-    const centerX = visible ? visible.left + width * 0.5 - full.left : full.width * 0.68
-    const centerY = visible ? visible.top + height * 0.58 - full.top : full.height * 0.64
+    const scale = narrow ? Math.min(height / 12.5, width / 17.6) : Math.max(height / 14, width / 25)
+    const centerX = visible ? visible.left + width * (narrow ? 0.62 : 0.69) - full.left : full.width * 0.68
+    const centerY = visible ? visible.top + height * 0.63 - full.top : full.height * 0.64
     camera.left = -centerX / scale
     camera.right = (full.width - centerX) / scale
     camera.top = centerY / scale
     camera.bottom = -(full.height - centerY) / scale
     const x = cameraFocus.x
     const z = cameraFocus.y
-    camera.position.set(x + (narrow ? 5.3 : 6.4), 5.9, z + 13)
-    camera.lookAt(x, 0.65, z)
+    camera.position.set(x + 1.6, 8.1, z + 14)
+    camera.lookAt(x - (narrow ? 2.15 : 1), 0.75, z - 5)
     camera.updateProjectionMatrix()
   }
   function draw(dt: number) {
@@ -448,25 +318,17 @@ export function createRiverWorld(
       aim(pig.root.position.x + held.x * 0.65, pig.root.position.z + held.y * 0.65)
     }
     greeting = Math.max(0, greeting - dt * 0.85)
-    water.material.uniforms.time!.value = time
+    water.uniforms.time!.value = time
     stars.material.uniforms.time!.value = time
     fireflies.material.uniforms.time!.value = time + 2
-    stationMeshes.forEach(({ id, lantern, trim }) => {
-      lantern.rotation.y = time * 0.6
-      trim.scale.setScalar(id === activeStation ? 1.22 + Math.sin(time * 2.3) * 0.15 : 0.86)
-    })
-    driftLanterns.forEach((lantern, i) => {
-      lantern.position.x = 26 + i * 1.35 + Math.sin(time * 0.45 + i) * 0.68
-      lantern.position.y = -0.25 + Math.sin(time * 1.4 + i) * 0.035
-      lantern.rotation.z = Math.sin(time * 1.1 + i) * 0.09
-    })
     step.subVectors(target, pig.root.position)
     const distance = step.length()
     if (!feeding && distance > 0.025) {
       const speed = flight ? Math.max(4.5, distance * 2.6) : 3.9
       pig.root.position.addScaledVector(step, Math.min(distance, dt * speed) / distance)
       const { x, z } = pig.root.position
-      pig.root.position.z = THREE.MathUtils.clamp(z, bankZ(x) - 1.85, bankZ(x) + 1.85)
+      const center = riverX(-z)
+      pig.root.position.x = THREE.MathUtils.clamp(x, center + 3.95, center + 9.1)
       const angle = Math.atan2(step.x, step.z)
       const rotation = angle - pig.root.rotation.y
       pig.root.rotation.y += Math.atan2(Math.sin(rotation), Math.cos(rotation)) * Math.min(1, dt * 12)
@@ -498,6 +360,10 @@ export function createRiverWorld(
     const follow = Math.min(1, dt * (flight ? 8 : 5))
     cameraFocus.x = THREE.MathUtils.lerp(cameraFocus.x, pig.root.position.x, follow)
     cameraFocus.y = THREE.MathUtils.lerp(cameraFocus.y, pig.root.position.z, follow)
+    scenery.animate(time,dt,-cameraFocus.y)
+    stars.position.set(cameraFocus.x-5,0,cameraFocus.y)
+    fireflies.position.set(cameraFocus.x-4,0,cameraFocus.y)
+    moon.position.set(cameraFocus.x-10,10,cameraFocus.y-34)
     placeCamera()
     renderer.render(scene, camera)
   }
@@ -533,6 +399,9 @@ export function createRiverWorld(
     },
     hold(x: number, z: number) { held.set(x, z) },
     tap,
+    projects: scenery.projects,
+    lanterns: scenery.lanterns,
+    play(kind: 'WISH' | 'LAMP') { if (!paused) scenery.play(kind) },
     visit,
     center: () => visit(activeStation),
     eat(effect: FeedingEffect) {
@@ -566,6 +435,8 @@ export function createRiverWorld(
       })
       geometry.forEach(item => item.dispose())
       materials.forEach(item => item.dispose())
+      scenery.dispose()
+      water.dispose()
       shadowTexture.dispose()
       renderer.dispose()
       renderer.domElement.remove()
