@@ -1,5 +1,13 @@
 # LINK公益 · 星河互动演示版
 
+## 在线浏览
+
+打开 [LINK公益在线交互演示](https://mlt519666.github.io/link-charity-demo/) 即可体验，无需下载或连接主机内网。顶部可切换用户端、组织方和平台后台。
+
+GitHub Pages 版本展示动态河流、小猪移动和喂养、模拟捐赠与退款、心愿保存及两个后台的星空场景和模块入口。体验数据保存在当前浏览器，后台展示界面交互。完整的跨用户审核、权限管理和财务账本使用下方 Java + MySQL 版本。
+
+公开演示构建产物位于 [link-charity-demo](https://github.com/mlt519666/link-charity-demo)，完整项目源码保存在原私有仓库。更新静态演示时设置 VITE_PAGES_DEMO=true，运行 pnpm --filter @charity/web build --base=/link-charity-demo/，发布 apps/web/dist 到演示仓库 main 分支根目录。
+
 这是面向验收的本地演示工程。用户端、组织工作台和平台工作台通过同一个入口访问，使用 Java 21、Spring Boot 4.0、Vue 3、TypeScript、MySQL 8.4 LTS 和 Flyway。数据库初始化时自动加载演示数据。
 
 ## 三端与业务流程
