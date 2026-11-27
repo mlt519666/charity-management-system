@@ -33,4 +33,10 @@ export type RiverPeer = {
   id: string; nickname: string; points: number; distance: number; offset: number
   interactive: boolean; gesture?: 'NUDGE' | 'HOP'; gestureAt?: string
   simulated?: boolean
+  outfit?: string | null
 }
+
+export const outfitStyles = [{id:'cape',name:'披风'},{id:'coat',name:'绒马甲'}] as const
+export const outfitColors = [{id:'mint',name:'雾松绿',hex:0x66cdb3},{id:'plum',name:'星芋紫',hex:0x9d83df},
+  {id:'peach',name:'蜜桃橙',hex:0xf1a269}] as const
+export type Wardrobe = {owned:string[];worn:string;available:number;catalog:string[]}

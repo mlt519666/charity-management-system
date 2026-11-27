@@ -6,7 +6,8 @@ import ProjectDisclosure from './ProjectDisclosure.vue'
 import Community from './Community.vue'
 import LocalLogin from './LocalLogin.vue'
 import RiverHero from './RiverHero.vue'
-import { pigStage, riverStations, riverStop, type RiverPeer, type RiverStop, type RiverTarget } from './riverStations'
+import PigPortrait from './PigPortrait.vue'
+import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, type RiverPeer, type RiverStop, type RiverTarget, type Wardrobe } from './riverStations'
 import './game.css'
 
 const projects = ref<Project[]>([])
@@ -20,23 +21,36 @@ const message = ref('')
 const failure = ref('')
 const busy = ref(false)
 const stop = ref(riverStop(location.hash))
-const panel = ref<RiverStop | 'project' | 'login' | 'peer' | 'nearby'>()
+const panel = ref<RiverStop | 'project' | 'login' | 'peer' | 'nearby' | 'wardrobe'>()
+const wardrobe=ref<Wardrobe>()
+const outfitStyle=ref('cape')
+const outfitColor=ref('mint')
+const outfitChoice=computed(()=>outfitStyle.value+'-'+outfitColor.value)
+const outfitOwned=computed(()=>wardrobe.value?.owned.includes(outfitChoice.value))
 const river = ref<InstanceType<typeof RiverHero>>()
 const peers = ref<RiverPeer[]>([])
 const riverDistance=ref(4)
+const closePeerIds=ref<string[]>([])
 const peerId = ref('')
 const nearbyPeers = computed(() => peers.value.filter(peer=>Math.abs(peer.distance-riverDistance.value)<=9))
-const demoPeers: RiverPeer[] = [
-  {id:'demo-mint',nickname:'薄荷团团',points:26,distance:4,offset:5.0,interactive:true,simulated:true},
-  {id:'demo-peach',nickname:'晚星桃桃',points:62,distance:4,offset:8.8,interactive:true,simulated:true},
-]
-const showDemo = computed(() => !nearbyPeers.value.length || (panel.value==='peer' && demoPeers.some(peer=>peer.id===peerId.value)))
-const scenePeers = computed(() => showDemo.value ? [...peers.value,...demoPeers] : peers.value)
-const listedPeers = computed(() => nearbyPeers.value.length ? nearbyPeers.value : demoPeers)
+const npcNames=['薄荷团团','晚星桃桃','松果糯糯','月光绒绒','溪石圆圆','云朵啵啵']
+const npcReach=computed(()=>Math.max(0,Math.floor((riverDistance.value-7.3)/14)))
+const demoPeers=computed<RiverPeer[]>(()=>Array.from({length:5},(_,index)=>{
+  const i=Math.max(0,npcReach.value-2)+index
+  const color=outfitColors[i%outfitColors.length]!
+  return {id:'npc-'+i,nickname:npcNames[i%npcNames.length]!,points:26+i%6*36,distance:7.3+i*14,
+    offset:i%2?5.35:8.45,interactive:true,simulated:true,outfit:i%3===1?'coat-'+color.id:i%3===2?'cape-'+color.id:''}
+}))
+const showDemo = computed(() => !nearbyPeers.value.length || (panel.value==='peer' && demoPeers.value.some(peer=>peer.id===peerId.value)))
+const scenePeers = computed(() => showDemo.value ? [...peers.value,...demoPeers.value] : peers.value)
+const listedPeers = computed(() => nearbyPeers.value.length ? nearbyPeers.value :
+  [...demoPeers.value].sort((a,b)=>Math.abs(a.distance-riverDistance.value)-Math.abs(b.distance-riverDistance.value)).slice(0,3))
 const selectedPeer = computed(() => scenePeers.value.find(peer=>peer.id===peerId.value))
-const mayGreet = computed(() => Boolean(selectedPeer.value?.simulated ||
-  (userProfile.value?.interactionAllowed && selectedPeer.value?.interactive && nearbyPeers.value.some(peer=>peer.id===peerId.value))))
+const closeToPeer=computed(()=>closePeerIds.value.includes(peerId.value))
+const mayGreet = computed(() => closeToPeer.value && Boolean(selectedPeer.value?.simulated ||
+  (userProfile.value?.interactionAllowed && selectedPeer.value?.interactive)))
 let presenceTimer:number|undefined
+let locationTimer:number|undefined
 let pinging=false
 const chosenProject = ref('')
 const chosenLantern = ref('')
@@ -80,6 +94,7 @@ async function refresh() {
 async function enter() {
   userProfile.value = await api<Privacy>('/me/privacy')
   await refresh()
+  wardrobe.value=await api<Wardrobe>('/me/pig/wardrobe')
   signedIn.value = true
   if (panel.value === 'login') panel.value = undefined
 }
@@ -115,6 +130,7 @@ async function refreshPlaza() {
   catch (problem) { failure.value = errorMessage(problem) }
 }
 async function updatePresence(gesture?:RiverPeer['gesture']) {
+  if(gesture && !river.value?.nearby(peerId.value))return
   if (gesture && selectedPeer.value?.simulated) {
     river.value?.perform(gesture,peerId.value)
     reportGesture(gesture==='HOP'?'和演示小猪一起跳了一下！':'演示小猪碰了碰你的鼻尖。')
@@ -155,10 +171,11 @@ function releasePost(kind: 'WISH' | 'LAMP', isPublic: boolean) {
   effect.value = { kind, isPublic }
 }
 onMounted(() => {
-  presenceTimer=window.setInterval(()=>{
+  locationTimer=window.setInterval(()=>{
     riverDistance.value=river.value?.location()?.distance ?? riverDistance.value
-    void updatePresence()
-  },1900)
+    closePeerIds.value=scenePeers.value.filter(peer=>river.value?.nearby(peer.id)).map(peer=>peer.id)
+  },150)
+  presenceTimer=window.setInterval(()=>void updatePresence(),1900)
   window.addEventListener('hashchange', syncStop)
   syncStop()
   void run(async () => {
@@ -171,6 +188,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.clearInterval(presenceTimer)
+  window.clearInterval(locationTimer)
   window.removeEventListener('hashchange', syncStop)
   window.clearTimeout(mealTimer)
 })
@@ -181,6 +199,7 @@ function leave() {
     signedIn.value = false
     userProfile.value = undefined
     peers.value=[]
+    wardrobe.value=undefined
     pig.value = undefined
     meal.value = undefined
     feeding.value = false
@@ -210,10 +229,17 @@ function feed() {
   return run(async () => {
     const result = await post<Pick<Pig, 'balance' | 'points'>>('/me/pig/feed', undefined, crypto.randomUUID())
     pig.value = { ...previous, balance: result.balance, points: result.points }
+    if(wardrobe.value)wardrobe.value={...wardrobe.value,available:Math.max(0,Math.floor(result.points/100)-wardrobe.value.owned.length)}
     meal.value = { delta: result.points - previous.points, promoted: pigStage(result.points).name !== pigStage(previous.points).name }
     message.value = ''
     feeding.value = true
     mealTimer = window.setTimeout(() => { feeding.value = false }, 2650)
+  })
+}
+function changeOutfit(action:'WEAR'|'REDEEM',outfit:string) {
+  return run(async()=>{
+    wardrobe.value=await post<Wardrobe>('/me/pig/wardrobe',{action,outfit})
+    message.value=action==='REDEEM'?'已兑换并换穿新服装。':outfit?'已换穿这套服装。':'已恢复粉皮造型。'
   })
 }
 function progress(project: Project): number {
@@ -235,7 +261,7 @@ function progress(project: Project): number {
       <button v-if="!signedIn" class="secondary" type="button" @click="panel = 'login'">登录</button>
     </nav>
     <div class="river-layout river-explore">
-      <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="scenePeers"
+      <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="scenePeers" :outfit="wardrobe?.worn"
         :effect="effect" @open="open" @feed="feed" />
       <main :class="{ 'river-sheet-open': panel }">
         <div v-if="!panel" class="river-guide">
@@ -257,7 +283,7 @@ function progress(project: Project): number {
           <p class="small muted">{{ nearbyPeers.length ? '点击昵称或场景中的小猪即可查看。' : '附近暂无可见的在线玩家。可以先和演示小猪互动。' }}</p>
           <ul class="clean star-list">
             <li v-for="peer in listedPeers" :key="peer.id"><button class="secondary" type="button"
-              @click="open({kind:'peer',id:peer.id})">{{ peer.nickname }}{{ peer.simulated ? ' · 演示' : '' }}</button></li>
+              @click="open({kind:'peer',id:peer.id})">{{ peer.nickname }}{{ peer.simulated ? ' · 演示' : '' }}{{ closePeerIds.includes(peer.id) ? ' · 可互动' : '' }}</button></li>
           </ul>
           <button v-if="signedIn && !userProfile?.plazaVisible" class="secondary" type="button"
             @click="open({kind:'station',id:'privacy'})">设置我的在线可见性</button>
@@ -265,16 +291,38 @@ function progress(project: Project): number {
         </section>
         <section v-if="panel === 'peer'" class="card">
           <template v-if="selectedPeer">
-            <div class="row"><h2>{{ selectedPeer.nickname }}</h2><span v-if="selectedPeer.simulated" class="tag">演示小猪</span></div>
-            <p>{{ pigStage(selectedPeer.points).name }} · {{ selectedPeer.points }} 点成长值</p>
+            <div class="pig-profile-header">
+              <div><h2>{{ selectedPeer.nickname }}</h2><span v-if="selectedPeer.simulated" class="tag">演示小猪</span>
+                <p>{{ pigStage(selectedPeer.points).name }} · {{ selectedPeer.points }} 点成长值</p></div>
+              <PigPortrait :outfit="selectedPeer.outfit" />
+            </div>
             <div class="action">
-              <button :disabled="!mayGreet" @click="updatePresence('NUDGE')">碰碰鼻尖</button>
-              <button class="secondary" :disabled="!mayGreet" @click="updatePresence('HOP')">一起跳</button>
+              <template v-if="mayGreet">
+                <button @click="updatePresence('NUDGE')">碰碰鼻尖</button>
+                <button class="secondary" @click="updatePresence('HOP')">一起跳</button>
+              </template>
               <button class="secondary" @click="message=''; panel='nearby'">附近小猪</button>
             </div>
-            <p v-if="!mayGreet" class="muted">两只小猪靠近且双方开启互动后可以打招呼。</p>
+            <p v-if="!closeToPeer" class="muted">沿河走近这只小猪，就能打招呼。</p>
+            <p v-else-if="!mayGreet" class="muted">双方开启互动后可以打招呼。</p>
           </template>
           <p v-else>这只小猪已经走远了。</p>
+        </section>
+        <section v-if="panel === 'wardrobe'" class="card">
+          <div class="pig-profile-header"><div><h2>小猪衣柜</h2><p>每累计 100 点可兑换一套，成长值保留。</p></div>
+            <PigPortrait :outfit="outfitChoice" /></div>
+          <p v-if="!signedIn"><a href="#login">登录后可兑换和换穿</a></p>
+          <p v-else-if="wardrobe" class="tag">可兑换 {{ wardrobe.available }} 套 · 已有 {{ wardrobe.owned.length }} 套</p>
+          <div class="wardrobe-choice">
+            <label class="field">款式<select v-model="outfitStyle"><option v-for="item in outfitStyles" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
+            <label class="field">颜色<select v-model="outfitColor"><option v-for="item in outfitColors" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
+          </div>
+          <p class="small muted">肖像为试穿预览。每套配同色系绒帽。</p>
+          <div v-if="wardrobe" class="action">
+            <button v-if="outfitOwned" :disabled="busy || wardrobe.worn===outfitChoice" @click="changeOutfit('WEAR',outfitChoice)">{{ wardrobe.worn===outfitChoice?'正在穿':'换穿这套' }}</button>
+            <button v-else :disabled="busy || !wardrobe.available || !wardrobe.catalog.includes(outfitChoice)" @click="changeOutfit('REDEEM',outfitChoice)">兑换并穿上</button>
+            <button v-if="wardrobe.worn" class="secondary" :disabled="busy" @click="changeOutfit('WEAR','')">恢复粉皮</button>
+          </div>
         </section>
         <LocalLogin v-if="panel === 'login' && !signedIn" @entered="run(enter)" />
         <section v-if="panel === 'home'" id="home" class="card tint" aria-label="小猪家园">
@@ -292,7 +340,8 @@ function progress(project: Project): number {
               <span>{{ stage.start === stage.goal ? '已达到公益伙伴阶段' : '距离下一阶段还差 ' + (stage.goal - pig.points) + ' 点' }}</span></p>
           </template>
           <div class="action"><button :disabled="busy || !pig" @click="heart">投递免费爱心</button>
-            <button class="secondary" :disabled="!canFeed" @click="feed">{{ feeding ? '小猪进食中…' : '喂养小猪' }}</button></div>
+            <button class="secondary" :disabled="!canFeed" @click="feed">{{ feeding ? '小猪进食中…' : '喂养小猪' }}</button>
+            <button class="secondary" @click="message='';panel='wardrobe'">小猪衣柜</button></div>
           <div v-if="userProfile" class="record row"><span class="small muted">{{ userProfile.nickname }} · {{ statusName(userProfile.ageBand) }}</span>
             <button class="secondary" :disabled="busy" @click="leave">退出用户账号</button>
           </div>

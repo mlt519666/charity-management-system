@@ -133,6 +133,14 @@ public class LocalApi {
     @GetMapping("/api/v1/me/pig")
     HomeService.Pig pig(HttpServletRequest request) { return home.pig(sessions.require(request,"user")); }
 
+    @GetMapping("/api/v1/me/pig/wardrobe")
+    HomeService.Wardrobe wardrobe(HttpServletRequest request) { return home.wardrobe(sessions.require(request,"user")); }
+
+    @PostMapping("/api/v1/me/pig/wardrobe")
+    HomeService.Wardrobe outfit(@RequestBody HomeService.OutfitInput input,HttpServletRequest request) {
+        return home.outfit(sessions.require(request,"user"),input);
+    }
+
     @PostMapping("/api/v1/me/pig/feed")
     HomeService.Feeding feed(@RequestHeader("Idempotency-Key") UUID key, HttpServletRequest request) {
         return home.feed(sessions.require(request,"user"),key);

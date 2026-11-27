@@ -6,7 +6,7 @@ import type { DonationTicket, FeedEntry, GrowthRule, PlazaPost, Privacy, Project
 import type { RiverStop } from './riverStations'
 
 const props = defineProps<{ projects: Project[]; timeline: Receipt[]; signedIn: boolean
-  panel?: RiverStop | 'project' | 'login' | 'peer' | 'nearby'; publicPosts: PlazaPost[]; lanternId: string }>()
+  panel?: RiverStop | 'project' | 'login' | 'peer' | 'nearby' | 'wardrobe'; publicPosts: PlazaPost[]; lanternId: string }>()
 const emit = defineEmits<{ refreshPublic: []; released: [kind: 'WISH' | 'LAMP', isPublic: boolean]; open: [id: RiverStop]; openLantern: [id: string]; privacyChanged:[profile:Privacy] }>()
 const wishFilter = ref('')
 const kind = computed(() => props.panel === 'wish' ? 'WISH' : 'LAMP')

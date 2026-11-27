@@ -228,3 +228,13 @@ body:has(.game-shell),body:has(.game-channel){
 .river-companions{margin-top:.38rem}
 @keyframes hint-in{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.river-hint{animation:none}}
+.pig-portrait{
+  position:relative;isolation:isolate;display:grid;place-items:center;flex:none;
+  width:5.5rem;aspect-ratio:1;border:1px solid #73929780;border-radius:16px;
+  background:radial-gradient(circle at 50% 28%,#4b5473,#243345 74%);font-size:2rem;
+}
+.pig-portrait canvas{position:absolute;inset:0;width:100%;height:100%}
+.pig-portrait:has(canvas) span{visibility:hidden}
+.pig-profile-header{align-items:start;display:flex;justify-content:space-between;gap:.65rem}
+.pig-profile-header h2{margin-top:.25rem}
+.wardrobe-choice{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.65rem}

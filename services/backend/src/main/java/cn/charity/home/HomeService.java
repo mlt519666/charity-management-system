@@ -4,6 +4,7 @@ import cn.charity.platform.ApiException;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -18,6 +19,43 @@ public class HomeService {
     public HomeService(JdbcClient db) { this.db = db; }
 
     public record Pig(UUID id, int points, int balance) {}
+    public record Wardrobe(List<String> owned, String worn, int available, List<String> catalog) {}
+    public record OutfitInput(String action, String outfit) {}
+    private static final List<String> OUTFITS=List.of(
+        "cape-mint","cape-plum","cape-peach","coat-mint","coat-plum","coat-peach");
+
+    public Wardrobe wardrobe(UUID user) { return wardrobeFor(pig(user)); }
+
+    private Wardrobe wardrobeFor(Pig pig) {
+        String id=pig.id().toString();
+        var owned=db.sql("SELECT outfit FROM pig_outfit WHERE pig_id=:id ORDER BY redeemed_at,outfit")
+            .param("id",id).query(String.class).list();
+        String worn=db.sql("SELECT COALESCE(worn_outfit,'') FROM pig WHERE id=:id")
+            .param("id",id).query(String.class).single();
+        return new Wardrobe(owned,worn,Math.max(0,pig.points()/100-owned.size()),OUTFITS);
+    }
+
+    @Transactional
+    public Wardrobe outfit(UUID user, OutfitInput input) {
+        Pig pig=lockPig(user);
+        Wardrobe current=wardrobeFor(pig);
+        String outfit=input.outfit()==null?"":input.outfit();
+        if ("REDEEM".equals(input.action())) {
+            if (!OUTFITS.contains(outfit)) throw ApiException.invalid("OUTFIT_UNKNOWN","没有这套服装");
+            if (!current.owned().contains(outfit)) {
+                if (current.available()==0) throw ApiException.conflict("OUTFIT_POINTS","每累计 100 点成长值可兑换一套服装");
+                db.sql("INSERT INTO pig_outfit(pig_id,outfit) VALUES(:id,:outfit)")
+                    .param("id",pig.id().toString()).param("outfit",outfit).update();
+            }
+        } else if (!"WEAR".equals(input.action())) {
+            throw ApiException.invalid("OUTFIT_ACTION","请选择兑换或换穿");
+        } else if (!outfit.isEmpty() && !current.owned().contains(outfit)) {
+            throw ApiException.conflict("OUTFIT_LOCKED","请先兑换这套服装");
+        }
+        db.sql("UPDATE pig SET worn_outfit=NULLIF(:outfit,'') WHERE id=:id")
+            .param("id",pig.id().toString()).param("outfit",outfit).update();
+        return wardrobeFor(pig);
+    }
 
     public Pig pig(UUID user) {
         return db.sql("SELECT id,growth_points points,feed_balance balance FROM pig WHERE user_id=:user")

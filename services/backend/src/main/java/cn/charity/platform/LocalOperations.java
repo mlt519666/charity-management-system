@@ -115,8 +115,9 @@ public class LocalOperations {
                 SELECT EXISTS(SELECT 1 FROM plaza_presence p JOIN user_privacy q ON q.user_id=p.user_id
                 JOIN app_user u ON u.id=p.user_id AND u.status='ACTIVE'
                 WHERE p.user_id=:target AND q.plaza_visible AND q.interaction_allowed
-                  AND ABS(p.river_distance-:distance)<=9 AND p.last_seen>NOW(6)-INTERVAL 15 SECOND)
-                """).param("target",target).param("distance",distance).query(Boolean.class).single())
+                  AND POW(p.river_distance-:distance,2)+POW(p.bank_offset-:offset,2)<=22.09
+                  AND p.last_seen>NOW(6)-INTERVAL 15 SECOND)
+                """).param("target",target).param("distance",distance).param("offset",offset).query(Boolean.class).single())
                 throw ApiException.conflict("RIVER_PEER_AWAY","这只小猪已经走远或关闭了互动");
         }
         db.sql("""
@@ -131,7 +132,7 @@ public class LocalOperations {
             if (acted==0) throw ApiException.conflict("RIVER_WAIT","等一小会儿再打招呼");
         }
         var peers=db.sql("""
-            SELECT p.user_id id,u.nickname,g.growth_points points,p.river_distance distance,p.bank_offset offset,
+            SELECT p.user_id id,u.nickname,g.growth_points points,g.worn_outfit outfit,p.river_distance distance,p.bank_offset offset,
                    q.interaction_allowed interactive,
                    IF(p.gesture_target=:id AND p.gesture_at>NOW(6)-INTERVAL 10 SECOND,p.gesture,NULL) gesture,
                    IF(p.gesture_target=:id AND p.gesture_at>NOW(6)-INTERVAL 10 SECOND,p.gesture_at,NULL) gesture_at
@@ -144,7 +145,7 @@ public class LocalOperations {
     }
 
     public record RiverInput(double distance,double offset,UUID target,String gesture) {}
-    public record RiverPeer(String id,String nickname,int points,double distance,double offset,boolean interactive,
+    public record RiverPeer(String id,String nickname,int points,String outfit,double distance,double offset,boolean interactive,
                             String gesture,OffsetDateTime gestureAt) {}
 
     public void leave(UUID user) {

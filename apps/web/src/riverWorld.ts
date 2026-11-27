@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { riverStations, type RiverPeer, type RiverStop, type RiverTarget } from './riverStations'
+import { outfitColors, riverStations, type RiverPeer, type RiverStop, type RiverTarget } from './riverStations'
 import { buildScenery, riverX } from './riverScenery'
 
 type FeedingEffect = { delta: number; promoted: boolean }
@@ -155,7 +155,58 @@ function makePig() {
   }
   character.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curl), 28, 0.055, 7), pink))
   const mouth = oval(head, ink, [0, -0.313, 0.646], [0.105, 0.022, 0.037])
-  return { root, character, head, legs, mouth }
+  const fabric = new THREE.MeshStandardMaterial({color:0x66cdb3,roughness:.92,fog:false})
+  const fleece = new THREE.MeshStandardMaterial({color:0xc5f1dc,roughness:1,fog:false})
+  const cape = oval(character,fabric,[0,1.03,-.37],[.76,.43,.84])
+  const coat = oval(character,fabric,[0,.82,-.17],[.77,.53,.84])
+  const clasp = oval(character,gold,[0,.8,.83],[.15,.14,.071])
+  const hat = new THREE.Group()
+  head.add(hat)
+  oval(hat,fabric,[0,.39,.025],[.53,.30,.47])
+  for(let i=0;i<13;i++){
+    const angle=i*2*Math.PI/13
+    oval(hat,fleece,[Math.cos(angle)*.47,.27,Math.sin(angle)*.41],[.105,.092,.108])
+  }
+  oval(hat,fleece,[.08,.66,-.06],[.14,.13,.14])
+  function wear(outfit?:string|null) {
+    const [style,color]=outfit?.split('-') ?? []
+    const pigment=outfitColors.find(item=>item.id===color)
+    cape.visible=Boolean(pigment && style==='cape')
+    coat.visible=Boolean(pigment && style==='coat')
+    clasp.visible=cape.visible || coat.visible
+    hat.visible=clasp.visible
+    if (pigment) {
+      fabric.color.setHex(pigment.hex)
+      fleece.color.copy(fabric.color).lerp(bright.color,.48)
+    }
+  }
+  wear()
+  return { root, character, head, legs, mouth, wear }
+}
+
+function disposePig(root:THREE.Group) {
+  const geometry=new Set<THREE.BufferGeometry>(), material=new Set<THREE.Material>()
+  root.traverse(item=>{
+    if(item instanceof THREE.Mesh){geometry.add(item.geometry);material.add(item.material as THREE.Material)}
+  })
+  geometry.forEach(item=>item.dispose())
+  material.forEach(item=>item.dispose())
+}
+
+export function createPigPortrait(host:HTMLElement) {
+  const scene=new THREE.Scene(), pig=makePig()
+  const camera=new THREE.OrthographicCamera(-1.13,1.13,1.13,-1.13,.1,20)
+  camera.position.set(0,1.42,5)
+  camera.lookAt(0,1.07,0)
+  const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true})
+  renderer.setSize(144,144,false)
+  scene.add(pig.root,new THREE.HemisphereLight(0xffe6ec,0x765778,2.5))
+  const light=new THREE.DirectionalLight(0xffebdc,2.25)
+  light.position.set(-3,4,5)
+  scene.add(light)
+  host.appendChild(renderer.domElement)
+  return {show(outfit?:string|null){pig.wear(outfit);renderer.render(scene,camera)},
+    dispose(){disposePig(pig.root);renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove()}}
 }
 
 export function createRiverWorld(
@@ -234,50 +285,45 @@ export function createRiverWorld(
   scene.add(shadow)
 
   const target = new THREE.Vector3().copy(pig.root.position)
-  const companions = new Map<string,{ peer:RiverPeer; model:THREE.Group; motion:number }>()
-  const demoScarves = [
-    new THREE.MeshStandardMaterial({color:0x69bcff,roughness:.5,fog:false}),
-    new THREE.MeshStandardMaterial({color:0xffab63,roughness:.5,fog:false}),
-  ]
-  function companionDistance(peer:RiverPeer) {
-    return peer.simulated ? -pig.root.position.z+(peer.id==='demo-mint'?3.8:5.6) : peer.distance+1.4
-  }
+  const companions = new Map<string,{peer:RiverPeer; model:THREE.Group; actor:ReturnType<typeof makePig>}>()
   let gesture: RiverPeer['gesture']
+  let gestureTarget = ''
   let gestureTime = 0
   let hintTime = -1
+  function nearby(id:string) {
+    const other=companions.get(id)?.model
+    return Boolean(other && Math.hypot(other.position.x-pig.root.position.x,other.position.z-pig.root.position.z)<=4.7)
+  }
   function perform(action:RiverPeer['gesture'], id:string) {
+    if (!nearby(id)) return
     gesture = action
+    gestureTarget = id
     gestureTime = 1
-    const companion = companions.get(id)
-    if (companion) {
-      companion.motion = 1
-      pig.root.rotation.y = Math.atan2(companion.model.position.x-pig.root.position.x,companion.model.position.z-pig.root.position.z)
-    }
+    held.set(0,0)
+    target.copy(pig.root.position)
   }
   function setPeers(peers:RiverPeer[]) {
-    for (const [id, entry] of companions) if (!peers.some(peer=>peer.id===id)) {
+    for (const [id,entry] of companions) if (!peers.some(peer=>peer.id===id)) {
       entry.model.removeFromParent()
+      disposePig(entry.model)
       companions.delete(id)
     }
-    peers.forEach((peer,i)=>{
+    for(const peer of peers){
       const old=companions.get(peer.id)
       if (old) {
+        if (old.peer.outfit!==peer.outfit) old.actor.wear(peer.outfit)
         if (peer.gestureAt && peer.gestureAt!==old.peer.gestureAt) perform(peer.gesture,peer.id)
         old.peer=peer
-      } else {
-        const model=pig.character.clone(true)
-        model.scale.setScalar(1.15)
-        if (peer.simulated) model.traverse(item=>{
-          if (item instanceof THREE.Mesh && item.material instanceof THREE.MeshStandardMaterial &&
-            item.material.color.getHex()===0x43e6b8) item.material=demoScarves[peer.id==='demo-mint'?0:1]
-        })
-        const distance=companionDistance(peer)
-        model.position.set(riverX(distance)+peer.offset+(i%2?-.4:.4),.085,-distance)
-        scene.add(model)
-        companions.set(peer.id,{peer,model,motion:0})
-        if (peer.gestureAt) perform(peer.gesture,peer.id)
+        continue
       }
-    })
+      const actor=makePig(), model=actor.root
+      model.scale.setScalar(1.24)
+      actor.wear(peer.outfit)
+      model.position.set(riverX(peer.distance)+peer.offset,.085,-peer.distance)
+      scene.add(model)
+      companions.set(peer.id,{peer,model,actor})
+      if (peer.gestureAt) perform(peer.gesture,peer.id)
+    }
   }
   const step = new THREE.Vector3()
   const raycaster = new THREE.Raycaster()
@@ -365,7 +411,7 @@ export function createRiverWorld(
         greeting = feeding.promoted ? 1.65 : 1
         feeding = undefined
       }
-    } else if (dt > 0 && held.lengthSq()) {
+    } else if (dt > 0 && gestureTime<=0 && held.lengthSq()) {
       flight = false
       aim(pig.root.position.x + held.x * 0.65, pig.root.position.z + held.y * 0.65)
     }
@@ -413,23 +459,42 @@ export function createRiverWorld(
     cameraFocus.x = THREE.MathUtils.lerp(cameraFocus.x, pig.root.position.x, follow)
     cameraFocus.y = THREE.MathUtils.lerp(cameraFocus.y, pig.root.position.z, follow)
     scenery.animate(time,dt,-cameraFocus.y)
-    gestureTime=Math.max(0,gestureTime-dt*1.35)
+    gestureTime=Math.max(0,gestureTime-dt*.82)
     const actionWave=Math.sin(gestureTime*Math.PI)
-    if (gesture==='HOP') pig.character.position.y+=actionWave*.65
-    if (gesture==='NUDGE') pig.head.rotation.x+=actionWave*.47
-    let index=0
-    for (const entry of companions.values()) {
-      const {model,peer}=entry
-      entry.motion=Math.max(0,entry.motion-dt*1.35)
-      const distance=companionDistance(peer)
-      const nextX=riverX(distance)+peer.offset+(index++%2?-.4:.4)
+    pig.character.position.z=0
+    for (const {model,peer,actor} of companions.values()) {
+      const phase=time*(.43+(peer.distance%5)*.07)+peer.distance*.71
+      const distance=peer.distance+(peer.simulated?Math.sin(phase)*1.25:0)
+      const nextX=riverX(distance)+peer.offset+(peer.simulated?Math.cos(phase)*.55:0)
       const nextZ=-distance
       const dx=nextX-model.position.x, dz=nextZ-model.position.z
-      if (Math.hypot(dx,dz)>.16) model.rotation.y=Math.atan2(dx,dz)
+      if (Math.hypot(dx,dz)>.025) model.rotation.y=Math.atan2(dx,dz)
       model.position.x+=dx*Math.min(1,dt*4)
       model.position.z+=dz*Math.min(1,dt*4)
-      model.position.y=.085+Math.sin(time*3+index)*.045+Math.sin(entry.motion*Math.PI)*(gesture==='HOP'?.62:.12)
-      model.rotation.x=gesture==='NUDGE'?Math.sin(entry.motion*Math.PI)*.22:0
+      actor.character.position.y=Math.sin(phase*8)*.034
+      actor.character.position.z=0
+      actor.head.rotation.x=0
+      actor.head.rotation.z=peer.simulated?Math.sin(phase*1.2)*.13:0
+      actor.legs.forEach((leg,i)=>{leg.rotation.x=peer.simulated?Math.sin(phase*11+i*Math.PI)*.19:0})
+    }
+    const partner=companions.get(gestureTarget)
+    if (partner && gestureTime>0) {
+      const {model,actor}=partner
+      const dx=model.position.x-pig.root.position.x, dz=model.position.z-pig.root.position.z
+      const angle=Math.atan2(dx,dz)
+      pig.root.rotation.y=angle
+      model.rotation.y=angle+Math.PI
+      if (gesture==='NUDGE') {
+        const separation=Math.hypot(dx,dz)
+        const contact=(separation-3.2)*.5*actionWave
+        pig.character.position.z=contact/pig.root.scale.x
+        actor.character.position.z=contact/model.scale.x
+        pig.head.rotation.x=.065*actionWave
+        actor.head.rotation.x=.065*actionWave
+      } else if(gesture==='HOP'){
+        pig.character.position.y+=actionWave*.65
+        actor.character.position.y+=actionWave*.62
+      }
     }
     stars.position.set(cameraFocus.x-5,0,cameraFocus.y)
     fireflies.position.set(cameraFocus.x-4,0,cameraFocus.y)
@@ -487,11 +552,13 @@ export function createRiverWorld(
   return {
     move(x: number, z: number) {
       flight = false
-      if (!feeding) aim(target.x + x * 0.63, target.z + z * 0.63)
+      if (!feeding && gestureTime<=0) aim(target.x + x * 0.63, target.z + z * 0.63)
     },
     hold(x: number, z: number) { held.set(x, z) },
     tap,
     peers: setPeers,
+    nearby,
+    wear: pig.wear,
     perform,
     location: () => ({distance:-pig.root.position.z,offset:pig.root.position.x-riverX(-pig.root.position.z)}),
     projects: scenery.projects,
