@@ -164,3 +164,5 @@ OpenAPI 文件为 [contracts/openapi/local-v1.json](contracts/openapi/local-v1.j
 ## 演示数据与范围
 
 Flyway 在新 MySQL 库创建业务结构，原 PostgreSQL 数据需要单独迁移。项目原型覆盖 H5 和两个后台。身份认证、资质材料、捐赠回调、退款、票据和对账均为本地演示流程。微信小程序、独立 App、短信与微信登录、真实渠道与渠道账单、正式电子票据服务仍需接入对应平台。证书和票据下载目前生成带演示标识的文本文件。请用虚构数据验收。
+
+2026-11-28 当前 Cloudflare HTTPS 入口已通过完整业务回归，独立 GitHub 外网节点也已验证页面、登录、模拟捐赠和退款：[验收记录](https://github.com/mlt519666/charity-management-system/actions/runs/46107997171)。
