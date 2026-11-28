@@ -8,6 +8,7 @@ import ProjectDisclosure from './ProjectDisclosure.vue'
 import Community from './Community.vue'
 import RiverHero from './RiverHero.vue'
 import PigPortrait from './PigPortrait.vue'
+import PigNumber from './PigNumber.vue'
 import { playDanceTrack } from './riverDanceAudio'
 import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, type RiverDance, type SceneDance, type RiverPeer, type RiverStop, type RiverTarget, type Wardrobe } from './riverStations'
 import './game.css'
@@ -34,23 +35,44 @@ const river = ref<InstanceType<typeof RiverHero>>()
 const peers = ref<RiverPeer[]>([])
 type Contact = { id:string; pigNumber:string; nickname:string; username:string|null; added:boolean }
 type Interaction = { id:number; nickname:string; gesture:string; occurredAt:string }
+type Friend = { id:string; pigNumber:string; nickname:string; canInvite:boolean }
+type DanceInvite = { id:string; senderId:string; recipientId:string; nickname:string }
 const contactQuery=ref('')
 const contacts=ref<Contact[]>([])
+const searched=ref(false)
 const interactions=ref<Interaction[]>([])
-const addedFriends=ref<string[]>([])
+const friends=ref<Friend[]>([])
+const invitations=ref<DanceInvite[]>([])
+const socialTab=ref<'nearby'|'friends'|'history'>('nearby')
+const incomingInvite=computed(()=>invitations.value.find(item=>item.recipientId===userProfile.value?.id))
+const friendIds=computed(()=>new Set(friends.value.map(friend=>friend.id)))
+
+function pendingInvite(id:string) {
+  return invitations.value.some(item=>item.senderId===userProfile.value?.id && item.recipientId===id)
+}
+async function loadFriends() {
+  friends.value=await api<Friend[]>('/me/friends')
+}
+function openSocial(tab:typeof socialTab.value='nearby') {
+  message.value=''
+  panel.value='nearby'
+  socialTab.value=tab
+  if (tab==='friends') return run(loadFriends)
+  if (tab==='history') return run(async()=>{interactions.value=await api<Interaction[]>('/me/interactions')})
+}
 
 function searchContacts(){
-  return run(async()=>{contacts.value=await post<Contact[]>('/plaza/contacts',{query:contactQuery.value})})
+  return run(async()=>{
+    contacts.value=await post<Contact[]>('/plaza/contacts',{query:contactQuery.value})
+    searched.value=true
+  })
 }
 function addFriend(id:string){
   return run(async()=>{
     await post('/me/friends/'+id)
-    addedFriends.value.push(id)
+    await loadFriends()
     message.value='已添加到好友'
   })
-}
-function loadInteractions(){
-  return run(async()=>{interactions.value=await api<Interaction[]>('/me/interactions')})
 }
 const riverDistance=ref(4)
 const closePeerIds=ref<string[]>([])
@@ -76,6 +98,7 @@ let presenceTimer:number|undefined
 let locationTimer:number|undefined
 let pinging=false
 const dance = ref<SceneDance>()
+const danceSeconds = ref(0)
 const danceAllowed = computed(()=>signedIn.value && userProfile.value?.plazaVisible && userProfile.value?.interactionAllowed)
 const inDance = computed(()=>Boolean(dance.value?.members.includes(dance.value.selfId)))
 let audio:AudioContext|undefined
@@ -84,6 +107,7 @@ let stopDanceTrack:(()=>void)|undefined
 
 function clearDance() {
   dance.value=undefined
+  danceSeconds.value=0
   stopDanceTrack?.()
   stopDanceTrack=undefined
   window.clearTimeout(danceTimer)
@@ -91,30 +115,56 @@ function clearDance() {
 
 function receiveDance(current?:RiverDance) {
   if (!current || !userProfile.value) return
-  dance.value = {...current,selfId:userProfile.value.id,ends:performance.now()+current.remainingMs}
+  const now=performance.now()
+  const nextEnd=now+current.remainingMs
+  const ends=dance.value?.id===current.id ? Math.min(dance.value.ends,nextEnd) : nextEnd
+  const remaining=Math.max(0,ends-now)
+  if (!remaining) { clearDance(); return }
+  dance.value = {...current,selfId:userProfile.value.id,ends}
+  danceSeconds.value=Math.ceil(remaining/1000)
   window.clearTimeout(danceTimer)
-  danceTimer = window.setTimeout(clearDance,current.remainingMs)
+  danceTimer = window.setTimeout(clearDance,remaining)
+  startSound()
 }
 
-function startDance() {
-  if (!danceAllowed.value || inDance.value || busy.value) return
-  let audioReady:Promise<void>|undefined
+function unlockAudio() {
   try {
     audio ??= new AudioContext()
-    audioReady=audio.resume().catch(()=>{})
+    void audio.resume().then(startSound).catch(()=>{})
   } catch { /* The scene works without audio when the browser lacks Web Audio. */ }
+}
+function startSound() {
+  if (!audio || audio.state!=='running' || !dance.value || !inDance.value || stopDanceTrack) return
+  const remaining=dance.value.ends-performance.now()
+  if (remaining>0) stopDanceTrack=playDanceTrack(audio,dance.value.durationMs,remaining)
+}
+function startDance() {
+  if (!danceAllowed.value || inDance.value || busy.value) return
+  unlockAudio()
   return run(async()=>{
     const where=river.value?.location()
     if (!where) throw new Error('请先开启 3D 场景')
     await post('/plaza/enter',where)
     const current=await post<RiverDance>('/plaza/dance',{id:dance.value?.id})
     receiveDance(current)
-    if (audio && audioReady) {
-      await audioReady
-      if (audio.state==='running' && dance.value?.id===current.id)
-        stopDanceTrack=playDanceTrack(audio,current.durationMs,Math.max(0,dance.value.ends-performance.now()))
-    }
     panel.value=undefined
+  })
+}
+function inviteFriend(friend:Friend) {
+  unlockAudio()
+  return run(async()=>{
+    const invitation=await post<DanceInvite>('/plaza/dance-invitations',{friendId:friend.id})
+    invitations.value=[...invitations.value.filter(item=>item.id!==invitation.id),invitation]
+    message.value='已邀请'+friend.nickname
+  })
+}
+function replyInvite(invite:DanceInvite,accept:boolean) {
+  if (accept) unlockAudio()
+  return run(async()=>{
+    await post('/plaza/dance-invitations/'+invite.id+'/respond',{accept})
+    invitations.value=invitations.value.filter(item=>item.id!==invite.id)
+    if (accept) panel.value=undefined
+    await updatePresence()
   })
 }
 const chosenProject = ref('')
@@ -161,7 +211,9 @@ async function refresh() {
 async function enter() {
   userProfile.value = await api<Privacy>('/me/privacy')
   await refresh()
-  wardrobe.value=await api<Wardrobe>('/me/pig/wardrobe')
+  const [nextWardrobe,nextFriends]=await Promise.all([api<Wardrobe>('/me/pig/wardrobe'),api<Friend[]>('/me/friends')])
+  wardrobe.value=nextWardrobe
+  friends.value=nextFriends
   signedIn.value = true
   if (panel.value === 'login') panel.value = undefined
 }
@@ -209,13 +261,15 @@ async function updatePresence(gesture?:RiverPeer['gesture']) {
   const profile=userProfile.value, target=peerId.value
   if (!gesture) pinging=true
   try {
-    const result=await post<{peers:RiverPeer[];dance?:RiverDance;gestureDelayMs?:number}>('/plaza/enter',{
+    const result=await post<{peers:RiverPeer[];dance?:RiverDance;gestureDelayMs?:number;invitations?:DanceInvite[]}>('/plaza/enter',{
       ...location,...(gesture?{target,gesture}:{}),
     })
     if (signedIn.value && userProfile.value===profile) {
       peers.value=result.peers
+      invitations.value=result.invitations ?? []
       if (result.dance) receiveDance(result.dance)
       else if (dance.value && !inDance.value) clearDance()
+      if (panel.value==='nearby' && socialTab.value==='friends' && !busy.value) await loadFriends()
     }
     if (gesture) {
       river.value?.perform(gesture,target,result.gestureDelayMs)
@@ -234,7 +288,10 @@ function reportGesture(text:string) {
 }
 function syncPrivacy(profile:Privacy) {
   userProfile.value=profile
-  if (!profile.plazaVisible || !profile.interactionAllowed) clearDance()
+  if (!profile.plazaVisible || !profile.interactionAllowed) {
+    clearDance()
+    invitations.value=[]
+  }
   if (!profile.plazaVisible) peers.value=[]
   else void updatePresence()
 }
@@ -244,6 +301,7 @@ function releasePost(kind: 'WISH' | 'LAMP', isPublic: boolean) {
 }
 onMounted(() => {
   locationTimer=window.setInterval(()=>{
+    if (dance.value) danceSeconds.value=Math.max(0,Math.ceil((dance.value.ends-performance.now())/1000))
     riverDistance.value=river.value?.location()?.distance ?? riverDistance.value
     closePeerIds.value=scenePeers.value.filter(peer=>river.value?.nearby(peer.id)).map(peer=>peer.id)
   },150)
@@ -273,7 +331,7 @@ function leave() {
     signedIn.value = false
     contacts.value=[]
     interactions.value=[]
-    addedFriends.value=[]
+    friends.value=[]
     userProfile.value = undefined
     peers.value=[]
     wardrobe.value=undefined
@@ -339,7 +397,18 @@ function progress(project: Project): number {
     </nav>
     <div class="river-layout river-explore">
       <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="scenePeers" :outfit="wardrobe?.worn"
-        :effect="effect" :dance="dance" @open="open" @feed="feed" />
+        :effect="effect" :dance="dance" @open="open" @feed="feed">
+        <div v-if="inDance" class="river-dance-status">
+          <span>正在共舞</span><strong role="timer" aria-label="共舞剩余时间">{{ danceSeconds }} 秒</strong>
+        </div>
+        <div v-else-if="incomingInvite" class="river-invite" role="group" aria-label="共舞邀请">
+          <div><strong>{{ incomingInvite.nickname }}</strong><span>邀请你一起共舞</span></div>
+          <div class="river-invite-actions">
+            <button :disabled="busy" type="button" @click="replyInvite(incomingInvite,true)">接受</button>
+            <button :disabled="busy" class="secondary" type="button" @click="replyInvite(incomingInvite,false)">婉拒</button>
+          </div>
+        </div>
+      </RiverHero>
       <main :class="{ 'river-sheet-open': panel }">
         <div v-if="!panel" class="river-guide">
           <strong>{{ currentStation.landmark }}</strong>
@@ -347,39 +416,76 @@ function progress(project: Project): number {
           <button v-if="stop === 'home'" class="secondary" type="button" @click="open({kind:'station', id:'privacy'})">隐私与成长</button>
           <button v-if="stop === 'home'" class="secondary" type="button" @click="open({kind:'station', id:'receipts'})">票据与工单</button>
         </div>
-        <div v-else class="river-sheet-heading">
+        <div v-else-if="panel !== 'nearby'" class="river-sheet-heading">
           <button class="secondary" type="button" aria-label="关闭内容，回到河岸" @click="panel = undefined">回到河岸 ×</button>
         </div>
         <p v-if="failure" class="error" role="alert">{{ failure }}</p>
         <p v-if="message && panel" class="notice" role="status">{{ message }}</p>
         <div v-if="!panel" class="river-guide river-companions">
-          <button class="secondary" type="button" @click="message=''; panel='nearby'">附近小猪</button>
-          <button v-if="danceAllowed" class="secondary" type="button" :disabled="busy || inDance" @click="startDance">
-            {{ inDance?'正在共舞':dance?'加入'+dance.nickname+'的共舞':'发起共舞' }}
+          <button class="secondary" type="button" @click="openSocial()">附近小猪</button>
+          <button v-if="danceAllowed && !inDance" class="secondary" type="button" :disabled="busy" @click="startDance">
+            {{ dance?'加入'+dance.nickname+'的共舞':'发起共舞' }}
           </button>
         </div>
-        <section v-if="panel === 'nearby'" class="card">
-          <h2>附近小猪</h2>
-          <template v-if="signedIn">
-            <form class="action" @submit.prevent="searchContacts">
-              <label>搜索公开用户<input v-model.trim="contactQuery" required maxlength="40" placeholder="小猪编号或用户名"></label>
-              <button :disabled="busy">搜索</button>
+        <section v-if="panel === 'nearby'" class="card river-social">
+          <div class="river-social-heading">
+            <h2>附近小猪</h2>
+            <button class="secondary" type="button" aria-label="关闭内容，回到河岸" @click="panel=undefined">回到河岸 ×</button>
+          </div>
+          <nav v-if="signedIn" class="river-social-tabs" aria-label="小猪社交">
+            <button type="button" :aria-pressed="socialTab!=='friends'" @click="openSocial('nearby')">附近</button>
+            <button type="button" :aria-pressed="socialTab==='friends'" @click="openSocial('friends')">我的好友</button>
+          </nav>
+          <template v-if="socialTab==='nearby'">
+            <form v-if="signedIn" class="river-social-search" @submit.prevent="searchContacts">
+              <label for="river-contact-query">搜索公开用户</label>
+              <input id="river-contact-query" v-model.trim="contactQuery" type="search" required maxlength="40" placeholder="小猪编号或用户名" @input="searched=false;contacts=[]">
+              <div class="river-social-actions">
+                <button :disabled="busy">搜索</button>
+                <button type="button" class="secondary" :disabled="busy" @click="openSocial('history')">查看互动日志</button>
+              </div>
             </form>
-            <ul class="clean"><li v-for="contact in contacts" :key="contact.id">
-              <strong>{{ contact.nickname }}</strong> <small>{{ contact.pigNumber }} · {{ contact.username || '演示用户' }}</small>
-              <button class="secondary" :disabled="busy || contact.added || addedFriends.includes(contact.id)" @click="addFriend(contact.id)">{{contact.added || addedFriends.includes(contact.id)?'已添加':'添加好友'}}</button>
-            </li></ul>
-            <button class="secondary" :disabled="busy" @click="loadInteractions">查看互动日志</button>
-            <ul class="clean"><li v-for="item in interactions" :key="item.id">{{ item.nickname }} · {{ item.gesture==='DANCE'?'一起共舞':item.gesture==='NUDGE'?'碰碰鼻尖':'一起跳' }} · {{ chinaDateTime(item.occurredAt) }}</li></ul>
+            <p v-if="searched && !contacts.length" class="river-social-empty">没找到符合条件的小猪。</p>
+            <ul v-if="contacts.length" class="river-social-list" aria-label="搜索结果">
+              <li v-for="contact in contacts" :key="contact.id">
+                <div><strong>{{ contact.nickname }}</strong><small>{{ contact.pigNumber }}</small></div>
+                <button class="secondary" :disabled="busy || contact.added || friendIds.has(contact.id)" @click="addFriend(contact.id)">
+                  {{ contact.added || friendIds.has(contact.id) ? '已添加' : '添加好友' }}
+                </button>
+              </li>
+            </ul>
+            <h3>{{ nearbyPeers.length ? '附近在线' : '演示伙伴' }}</h3>
+            <ul class="river-social-list">
+              <li v-for="peer in listedPeers" :key="peer.id">
+                <div><strong>{{ peer.nickname }}</strong><small>{{ peer.simulated ? '演示小猪' : peer.pigNumber }}{{ closePeerIds.includes(peer.id) ? ' · 可互动' : '' }}</small></div>
+                <button class="secondary" type="button" :aria-label="'查看'+peer.nickname" @click="open({kind:'peer',id:peer.id})">名片</button>
+              </li>
+            </ul>
+            <button v-if="signedIn && !userProfile?.plazaVisible" class="secondary" type="button"
+              @click="open({kind:'station',id:'privacy'})">开启在线可见</button>
           </template>
-          <p class="small muted">{{ nearbyPeers.length ? '点击昵称或场景中的小猪即可查看。' : '附近暂无可见的在线玩家。可以先和演示小猪互动。' }}</p>
-          <ul class="clean star-list">
-            <li v-for="peer in listedPeers" :key="peer.id"><button class="secondary" type="button"
-              @click="open({kind:'peer',id:peer.id})">{{ peer.nickname }}{{ peer.simulated ? ' · 演示' : '' }}{{ closePeerIds.includes(peer.id) ? ' · 可互动' : '' }}</button></li>
-          </ul>
-          <button v-if="signedIn && !userProfile?.plazaVisible" class="secondary" type="button"
-            @click="open({kind:'station',id:'privacy'})">设置我的在线可见性</button>
-          <a v-else-if="!signedIn" href="#login">登录后可与真实玩家见面</a>
+          <template v-else-if="socialTab==='friends'">
+            <p v-if="!friends.length" class="river-social-empty">还没有好友。可在「附近」搜索并添加。</p>
+            <ul v-else class="river-social-list" aria-label="好友列表">
+              <li v-for="friend in friends" :key="friend.id">
+                <div><strong>{{ friend.nickname }}</strong><small>{{ friend.pigNumber }} · {{ friend.canInvite ? '附近可邀' : '暂不可邀' }}</small></div>
+                <button class="secondary" type="button" :disabled="busy || !friend.canInvite || pendingInvite(friend.id)" @click="inviteFriend(friend)">
+                  {{ pendingInvite(friend.id) ? '已发送' : '邀请共舞' }}
+                </button>
+              </li>
+            </ul>
+            <p v-if="friends.some(friend=>!friend.canInvite)" class="river-social-empty">走到同一段河岸，并同时开启在线可见和互动后即可邀请。</p>
+          </template>
+          <template v-else>
+            <h3>互动日志</h3>
+            <p v-if="!interactions.length" class="river-social-empty">暂无互动记录。</p>
+            <ul v-else class="river-social-list" aria-label="互动记录">
+              <li v-for="item in interactions" :key="item.id">
+                <div><strong>{{ item.nickname }}</strong><small>{{ chinaDateTime(item.occurredAt) }}</small></div>
+                <span>{{ item.gesture==='DANCE'?'一起共舞':item.gesture==='NUDGE'?'碰碰鼻尖':'一起跳' }}</span>
+              </li>
+            </ul>
+          </template>
         </section>
         <section v-if="panel === 'peer'" class="card">
           <template v-if="selectedPeer">
@@ -394,8 +500,8 @@ function progress(project: Project): number {
                 <button @click="updatePresence('NUDGE')">碰碰鼻尖</button>
                 <button class="secondary" @click="updatePresence('HOP')">一起跳</button>
               </template>
-              <button class="secondary" @click="message=''; panel='nearby'">附近小猪</button>
-              <button v-if="signedIn && !selectedPeer.simulated" class="secondary" :disabled="busy || addedFriends.includes(selectedPeer.id)" @click="addFriend(selectedPeer.id)">{{addedFriends.includes(selectedPeer.id)?'已添加':'添加好友'}}</button>
+              <button class="secondary" @click="openSocial()">附近小猪</button>
+              <button v-if="signedIn && !selectedPeer.simulated" class="secondary" :disabled="busy || friendIds.has(selectedPeer.id)" @click="addFriend(selectedPeer.id)">{{friendIds.has(selectedPeer.id)?'已添加':'添加好友'}}</button>
             </div>
             <p v-if="!closeToPeer" class="muted">沿河走近这只小猪，就能打招呼。</p>
             <p v-else-if="!mayGreet" class="muted">双方开启互动后可以打招呼。</p>
@@ -436,8 +542,10 @@ function progress(project: Project): number {
           <div class="action"><button :disabled="busy || !pig" @click="heart">投递免费爱心</button>
             <button class="secondary" :disabled="!canFeed" @click="feed">{{ feeding ? '小猪进食中…' : '喂养小猪' }}</button>
             <button class="secondary" @click="message='';panel='wardrobe'">小猪衣柜</button></div>
-          <div v-if="userProfile" class="record row"><span class="small muted">{{ userProfile.nickname }} · {{ statusName(userProfile.ageBand) }}<br>小猪编号 <code>{{ userProfile.pigNumber }}</code></span>
-            <button class="secondary" :disabled="busy" @click="leave">退出用户账号</button>
+          <div v-if="userProfile" class="record">
+            <PigNumber :number="userProfile.pigNumber" />
+            <div class="row"><span class="small muted">{{ userProfile.nickname }} · {{ statusName(userProfile.ageBand) }}</span>
+              <button class="secondary" :disabled="busy" @click="leave">退出用户账号</button></div>
           </div>
         </section>
         <section v-if="panel === 'projects'" id="projects" aria-label="公益项目">

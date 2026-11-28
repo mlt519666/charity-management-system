@@ -168,6 +168,7 @@ onUnmounted(() => {
         <span aria-hidden="true">{{ station?.icon }}</span>
         <div><span>LINK星河</span><strong>{{ station?.landmark }}</strong></div>
       </div>
+      <slot />
       <p v-if="activity" class="river-reaction" role="status">{{ activity }}</p>
       <p v-else-if="loaded && !unavailable" class="river-tip">点河岸走动 · 点小猪互动</p>
       <p v-else-if="unavailable" class="river-tip" role="status">此浏览器无法开启实时 3D。</p>

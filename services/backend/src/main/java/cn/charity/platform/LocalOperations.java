@@ -157,11 +157,92 @@ public class LocalOperations {
         result.put("online",online());
         result.put("peers",peers);
         if (dance!=null) result.put("dance",dance);
+        if (profile.interactionAllowed()) result.put("invitations",danceInvitations(actor));
         if (gestureDelay!=null) result.put("gestureDelayMs",gestureDelay);
         return result;
     }
 
     public record DanceInput(UUID id) {}
+    public record DanceInvite(String id,String senderId,String recipientId,String nickname) {}
+    record InvitePair(UUID senderId,UUID recipientId) {}
+    public record Friend(String id,String pigNumber,String nickname,boolean canInvite) {}
+
+    private static final String AVAILABLE_FRIEND = """
+        from plaza_presence own cross join plaza_presence peer
+        join user_privacy mine on mine.user_id=own.user_id AND mine.plaza_visible AND mine.interaction_allowed
+        join user_privacy theirs on theirs.user_id=peer.user_id AND theirs.plaza_visible AND theirs.interaction_allowed
+        where own.user_id=:actor AND peer.user_id=f.friend_id
+          AND own.last_seen>NOW(6)-INTERVAL 15 SECOND AND peer.last_seen>NOW(6)-INTERVAL 15 SECOND
+          AND POW(own.river_distance-peer.river_distance,2)+POW(own.bank_offset-peer.bank_offset,2)<=64
+        """;
+
+    public List<Friend> friends(UUID user) {
+        return db.sql("""
+            SELECT u.id,n.pig_number,u.nickname,EXISTS(SELECT 1
+            """ + AVAILABLE_FRIEND + """
+            ) can_invite
+            FROM river_friend f JOIN app_user u ON u.id=f.friend_id AND u.status='ACTIVE'
+            JOIN pig_public_identity n ON n.user_id=u.id
+            WHERE f.user_id=:actor ORDER BY u.nickname,u.id
+            """).param("actor",user.toString()).query(Friend.class).list();
+    }
+
+    private List<DanceInvite> danceInvitations(String actor) {
+        return db.sql("""
+            SELECT i.id,i.sender_id,i.recipient_id,u.nickname
+            FROM river_dance_invite i
+            JOIN app_user u ON u.id=IF(i.sender_id=:actor,i.recipient_id,i.sender_id) AND u.status='ACTIVE'
+            WHERE (i.sender_id=:actor OR i.recipient_id=:actor) AND i.state='PENDING' AND i.expires_at>NOW(6)
+            ORDER BY i.expires_at,i.id LIMIT 30
+            """).param("actor",actor).query(DanceInvite.class).list();
+    }
+
+    @Transactional
+    public DanceInvite inviteDance(UUID user,UUID friend) {
+        active(user);
+        if (friend==null || user.equals(friend)) throw ApiException.invalid("DANCE_FRIEND","请选择好友");
+        String actor=user.toString(), target=friend.toString();
+        if (!db.sql("""
+            SELECT EXISTS(SELECT 1 FROM river_friend f JOIN app_user u ON u.id=f.friend_id AND u.status='ACTIVE'
+            WHERE f.user_id=:actor AND f.friend_id=:target AND EXISTS(SELECT 1
+            """ + AVAILABLE_FRIEND + "))").param("actor",actor).param("target",target).query(Boolean.class).single())
+            throw ApiException.conflict("DANCE_FRIEND_AWAY","好友需要在附近在线，且双方开启广场互动");
+        db.sql("""
+            INSERT INTO river_dance_invite(sender_id,recipient_id,id,expires_at,state)
+            VALUES(:actor,:target,:id,NOW(6)+INTERVAL 60 SECOND,'PENDING')
+            ON DUPLICATE KEY UPDATE
+              id=IF(expires_at<=NOW(6),:id,id),
+              state=IF(expires_at<=NOW(6),'PENDING',state),
+              expires_at=IF(expires_at<=NOW(6),NOW(6)+INTERVAL 60 SECOND,expires_at)
+            """).param("actor",actor).param("target",target).param("id",UUID.randomUUID().toString()).update();
+        return db.sql("""
+            SELECT i.id,i.sender_id,i.recipient_id,u.nickname FROM river_dance_invite i
+            JOIN app_user u ON u.id=i.recipient_id
+            WHERE i.sender_id=:actor AND i.recipient_id=:target AND i.state='PENDING'
+            """).param("actor",actor).param("target",target).query(DanceInvite.class).optional()
+            .orElseThrow(()->ApiException.conflict("DANCE_INVITE_WAIT","请稍后再邀请这位好友"));
+    }
+
+    @Transactional
+    public void respondToDanceInvite(UUID user,UUID id,boolean accept) {
+        var pair=db.sql("""
+            SELECT sender_id,recipient_id FROM river_dance_invite
+            WHERE id=:id AND recipient_id=:user AND expires_at>NOW(6) AND state='PENDING' FOR UPDATE
+            """).param("id",id.toString()).param("user",user.toString()).query(InvitePair.class).optional()
+            .orElseThrow(()->ApiException.conflict("DANCE_INVITE_CLOSED","邀请已失效或已经处理"));
+        if (accept) {
+            // Hold both player locations in a consistent order, including when they cross-invite.
+            var present=db.sql("SELECT user_id FROM plaza_presence WHERE user_id IN (:sender,:recipient) ORDER BY user_id FOR UPDATE")
+                .param("sender",pair.senderId().toString()).param("recipient",user.toString()).query(String.class).list();
+            if (present.size()!=2) throw ApiException.conflict("DANCE_FRIEND_AWAY","好友已经离开河岸");
+            var leader=dance(pair.senderId(),new DanceInput(null));
+            var joined=dance(user,new DanceInput(UUID.fromString(leader.id())));
+            if (!leader.id().equals(joined.id()))
+                throw ApiException.conflict("DANCE_ALREADY_JOINED","请结束当前共舞后再接受邀请");
+        }
+        db.sql("UPDATE river_dance_invite SET state=:state WHERE id=:id")
+            .param("state",accept?"ACCEPTED":"DECLINED").param("id",id.toString()).update();
+    }
     public record Dance(String id,String leaderId,String nickname,long durationMs,long remainingMs,List<String> members) {}
     record DanceRow(String id,String leaderId,String nickname,long durationMs,long remainingMs) {}
     private static final String DANCE = """

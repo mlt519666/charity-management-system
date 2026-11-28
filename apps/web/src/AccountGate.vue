@@ -5,7 +5,7 @@ import './game.css'
 defineProps<{demoEnabled:boolean}>()
 </script>
 <template>
-  <main class="shell narrow game-channel">
+  <main class="shell game-channel account-page">
     <RiverHero stop="home" ambient />
     <header><strong class="brand">✦ LINK公益</strong></header>
     <LocalLogin :demo-enabled="demoEnabled" />

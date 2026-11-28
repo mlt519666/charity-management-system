@@ -4,6 +4,7 @@ import { api, chinaDateTime, errorMessage, money, post, statusName } from '../..
 import type { DonationTicket, FeedEntry, GrowthRule, LanternComment, PlazaPost, Privacy, Project, Receipt, Support } from '../../shared/api'
 
 import type { RiverStop } from './riverStations'
+import PigNumber from './PigNumber.vue'
 
 const props = defineProps<{ projects: Project[]; timeline: Receipt[]; signedIn: boolean
   panel?: RiverStop | 'project' | 'login' | 'peer' | 'nearby' | 'wardrobe'; publicPosts: PlazaPost[]; lanternId: string }>()
@@ -216,7 +217,7 @@ watch(() => props.panel, panel => {
       <h2>隐私设置</h2>
       <form v-if="privacy" @submit.prevent="setPrivacy">
         <p>{{ privacy.nickname }} · {{ statusName(privacy.ageBand) }}</p>
-        <p class="small">小猪编号 <code>{{ privacy.pigNumber }}</code></p>
+        <PigNumber :number="privacy.pigNumber" />
         <label class="check"><input v-model="privacy.donationAnonymous" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">默认匿名捐赠</label>
         <label class="check"><input v-model="privacy.plazaVisible" type="checkbox">公开在线小猪、昵称和成长值</label>
         <label class="check"><input v-model="privacy.interactionAllowed" type="checkbox">允许广场互动</label>

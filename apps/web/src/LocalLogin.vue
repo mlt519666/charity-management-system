@@ -12,6 +12,14 @@ const input = reactive({ account:'', password:'', nickname:'', ageBand:'ADULT', 
 const busy = ref(false)
 const failure = ref('')
 
+function switchMode(next:typeof mode.value) {
+  mode.value=next
+  failure.value=''
+  notice.value=''
+  input.password=''
+  code.value=''
+}
+
 async function enter(role?: string) {
   busy.value = true
   failure.value = ''
@@ -46,17 +54,16 @@ async function enter(role?: string) {
 </script>
 
 <template>
-  <section id="login" class="card">
-    <div class="row"><h2>{{ mode === 'login' ? '登录 LINK公益' : mode === 'recover' ? '找回密码' : '注册 LINK公益账号' }}</h2>
-      <button class="secondary" type="button" :disabled="busy" @click="mode = mode === 'login' ? 'register' : 'login'">{{ mode === 'login' ? '注册账号' : '返回登录' }}</button>
-    </div>
-    <p class="muted">请选择账号对应的身份。组织方需提交资质，平台人员需使用分配的工号登记码。</p>
+  <section id="login" class="card account-card" aria-labelledby="account-title">
+    <h2 id="account-title">{{ mode === 'login' ? '登录 LINK公益' : mode === 'recover' ? '找回密码' : '注册 LINK公益账号' }}</h2>
+    <p v-if="mode==='register' && input.identity==='org'" class="muted account-intro">提交机构资质后，由平台审核开通账号。</p>
+    <p v-else-if="mode==='register' && input.identity==='admin'" class="muted account-intro">请使用分配给你的工号登记码注册。</p>
+    <p v-else-if="mode==='recover'" class="muted account-intro">输入已保存或由管理员签发的恢复码。新签发的恢复码有效期为 24 小时，仅可使用一次。</p>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <p v-if="mode==='recover'">输入在隐私设置保存的恢复码，或向管理员领取。新签发的恢复码有效期为 24 小时，仅可使用一次。</p>
     <form @submit.prevent="enter()">
-      <div class="form-grid">
-        <label v-if="mode!=='recover'" class="field">身份<select v-model="input.identity">
+      <div class="account-fields">
+        <label v-if="mode!=='recover'" class="field">身份<select v-model="input.identity" @change="failure=''">
           <option value="user">普通用户</option><option value="org">组织方</option><option value="admin">平台人员</option>
         </select></label>
         <label class="field">账号名<input v-model.trim="input.account" required minlength="3" maxlength="40" autocomplete="username"></label>
@@ -75,15 +82,17 @@ async function enter(role?: string) {
           <label class="check wide"><input v-model="input.accepted" required type="checkbox">我同意使用测试数据。未成年账号每笔模拟捐赠最多 100 元。</label>
         </template>
       </div>
-      <div class="action">
+      <div class="account-actions">
         <button :disabled="busy">{{ mode === 'login' ? '登录' : mode === 'recover' ? '重置密码' : input.identity==='org'?'提交开户申请':'注册并进入' }}</button>
-        <button v-if="mode==='login'" type="button" class="secondary" @click="mode='recover'">忘记密码</button>
-        <template v-if="props.demoEnabled && mode==='login'">
+        <button v-if="mode==='login'" type="button" class="secondary" :disabled="busy" @click="switchMode('recover')">忘记密码</button>
+        <button v-else type="button" class="secondary" :disabled="busy" @click="switchMode('login')">返回登录</button>
+      </div>
+      <button v-if="mode==='login'" type="button" class="account-register" :disabled="busy" @click="switchMode('register')">注册账号</button>
+      <div v-if="props.demoEnabled && mode==='login'" class="account-demo" aria-label="演示入口">
           <button type="button" class="secondary" :disabled="busy" @click="enter('user')">进入演示用户</button>
           <button type="button" class="secondary" :disabled="busy" @click="enter('other-user')">进入第二演示用户</button>
           <button type="button" class="secondary" :disabled="busy" @click="enter('org')">进入演示组织方</button>
           <button type="button" class="secondary" :disabled="busy" @click="enter('admin')">进入演示平台</button>
-        </template>
       </div>
     </form>
   </section>

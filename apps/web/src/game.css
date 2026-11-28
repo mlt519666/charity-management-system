@@ -44,6 +44,36 @@ body:has(.game-shell),body:has(.game-channel){
 .game-shell .disclosure dd{color:var(--game-muted)}
 .project-closed{margin-top:.5rem;margin-bottom:0}
 
+.account-page{
+  min-height:100svh;display:flex;flex-direction:column;justify-content:center;align-items:center;
+  gap:1rem;padding:clamp(1.25rem,5vh,3rem) 1rem;
+}
+.account-page > header{justify-content:center;padding:0;border:0}
+.account-page .account-card{
+  width:min(100%,32rem);margin:0;padding:clamp(1.15rem,4vw,2rem);border-color:#637c9b;
+  background:linear-gradient(150deg,#223550f7,#182238fa 62%);box-shadow:0 18px 50px #0a142b72;
+}
+.account-card h2{margin:0 0 1.1rem;text-align:center;font-size:clamp(1.35rem,3.5vw,1.85rem);line-height:1.25}
+.account-card .account-intro,.account-card [role="status"]{
+  max-width:24rem;margin:.15rem auto 1rem;line-height:1.55;font-size:.9rem;text-align:center;
+}
+.account-card .error{margin:.25rem auto 1rem;max-width:24rem;font-size:.88rem}
+.account-card form{display:grid;gap:.95rem;width:min(100%,24rem);margin:auto}
+.account-fields{display:grid;gap:.8rem;min-width:0}
+.account-card .field{color:#dfecff;font-size:.88rem;gap:.33rem}
+.account-card .field input,.account-card .field select{
+  min-height:45px;color:#f3f7ff;background:#142237;border:1px solid #6985a3;font-size:1rem;
+}
+.account-card .check{align-items:start;font-size:.82rem;line-height:1.55;color:#c8d9e8}
+.account-card .check input{margin-top:.2rem;accent-color:#a2f0d1}
+.account-actions,.account-demo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.52rem}
+.account-actions button,.account-demo button{min-height:44px;font-size:.88rem;padding:.52rem .4rem}
+.account-card button.account-register{
+  justify-self:center;color:#b0f6df;background:transparent;padding:.37rem .8rem;text-decoration:underline;text-underline-offset:.23em;
+}
+.account-card button.account-register:hover:not(:disabled){background:#23465a;color:white}
+.account-demo{padding-top:.85rem;border-top:1px solid #728da252}
+
 .game-shell,.game-channel{position:relative;isolation:isolate}
 .river-backdrop,.river-canvas{position:fixed;inset:0;pointer-events:none}
 .river-backdrop{
@@ -238,3 +268,62 @@ body:has(.game-shell),body:has(.game-channel){
 .pig-profile-header{align-items:start;display:flex;justify-content:space-between;gap:.65rem}
 .pig-profile-header h2{margin-top:.25rem}
 .wardrobe-choice{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.65rem}
+
+.river-explore main:has(.river-social){scrollbar-width:thin;scrollbar-color:#547085 transparent}
+.river-explore main .river-social{
+  display:grid;gap:.85rem;padding:clamp(.9rem,2vw,1.2rem);
+  background:linear-gradient(155deg,#1b3045,#142238 72%);color:#eef5ff;
+}
+.river-social h2,.river-social h3{margin:0;font-family:inherit;letter-spacing:0;line-height:1.3}
+.river-social h2{font-size:1.2rem}
+.river-social h3{font-size:.83rem;color:#b9ccd9;margin-top:.12rem}
+.river-social-heading{display:flex;align-items:center;justify-content:space-between;gap:.55rem}
+.river-social-heading button{color:#cce2ee}
+.river-social-tabs{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.2rem;padding:.22rem;
+  border:1px solid #67859f50;border-radius:.68rem;background:#101d31;
+}
+.river-social button,.pig-number button,.river-invite button{
+  font-size:.8rem;line-height:1.25;min-height:44px;padding:.42rem .66rem;border-radius:.55rem;
+}
+.river-social-tabs button{background:transparent;color:#c5d5e4;white-space:nowrap;padding-inline:.25rem}
+.river-social-tabs button[aria-pressed="true"]{background:#2c5160;color:#ddf9ee}
+.river-social-search{display:grid;gap:.48rem}
+.river-social-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.48rem}
+.river-social-search label,.pig-number label{font-size:.8rem;color:#c7d8e8;font-weight:650}
+.river-social-search input,.pig-number input{
+  width:100%;min-width:0;min-height:44px;border:1px solid #6785a2;border-radius:.55rem;
+  background:#111e32;color:#f0f6ff;padding:.46rem .62rem;font-size:1rem;
+}
+.river-social-search input::placeholder{color:#a1b2c8}
+.river-social-list{list-style:none;margin:0;padding:0}
+.river-social-list li{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.55rem;
+  padding:.45rem 0;border-bottom:1px solid #728ba13d;font-size:.84rem;
+}
+.river-social-list li:last-child{border-bottom:0}
+.river-social-list strong,.river-social-list small{display:block;overflow-wrap:anywhere}
+.river-social-list strong{font-weight:690}
+.river-social-list small,.river-social-empty{font-size:.78rem;color:#b2c5d9;line-height:1.5}
+.river-social-list small{margin-top:.18rem;font-variant-numeric:tabular-nums}
+.river-social-empty{margin:0}
+.pig-number{display:flex;flex-wrap:wrap;align-items:end;gap:.4rem .55rem;margin:.55rem 0}
+.pig-number label{display:grid;gap:.28rem;width:min(100%,13rem)}
+.pig-number input{font-family:ui-monospace,Consolas,monospace}
+.pig-number [role="status"]{align-self:center;color:#a6f0d9;font-size:.8rem}
+.river-dance-status,.river-invite{
+  position:absolute;z-index:2;right:.85rem;top:.85rem;
+  border:1px solid #729ab1;border-radius:.75rem;background:#152438f5;color:#eaf7ff;
+  box-shadow:0 5px 16px #10162659;padding:.55rem .72rem;
+}
+.river-dance-status{display:flex;align-items:center;gap:.48rem;font-size:.8rem}
+.river-dance-status strong{color:#a6f0d9;font-variant-numeric:tabular-nums}
+.river-invite{width:min(15rem,58%);display:grid;gap:.48rem;font-size:.85rem}
+.river-invite strong,.river-invite span{display:block;overflow-wrap:anywhere}
+.river-invite span{color:#c3d4e5;margin-top:.2rem}
+.river-invite-actions{display:flex;gap:.4rem}
+@media(max-width:720px){
+  .river-explore main .river-social{gap:.65rem}
+  .river-dance-status,.river-invite{top:.55rem;right:.55rem}
+  .river-explore:has(.river-guide) .river-tip{display:none}
+}

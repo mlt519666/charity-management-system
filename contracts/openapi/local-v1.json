@@ -3255,6 +3255,12 @@
                     "gestureDelayMs": {
                       "type": "integer",
                       "description": "距本次互动动画开始的毫秒数"
+                    },
+                    "invitations": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DanceInvite"
+                      }
                     }
                   }
                 }
@@ -5758,6 +5764,146 @@
           }
         }
       }
+    },
+    "/api/v1/me/friends": {
+      "get": {
+        "operationId": "listFriends",
+        "summary": "查看好友及是否可以邀请共舞",
+        "security": [
+          {
+            "localSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "pigNumber",
+                      "nickname",
+                      "canInvite"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "pigNumber": {
+                        "type": "string"
+                      },
+                      "nickname": {
+                        "type": "string"
+                      },
+                      "canInvite": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plaza/dance-invitations": {
+      "post": {
+        "operationId": "inviteFriendToDance",
+        "summary": "邀请附近好友共舞",
+        "security": [
+          {
+            "localSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "friendId"
+                ],
+                "properties": {
+                  "friendId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DanceInvite"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "好友暂不可邀"
+          }
+        }
+      }
+    },
+    "/api/v1/plaza/dance-invitations/{id}/respond": {
+      "post": {
+        "operationId": "replyToDanceInvite",
+        "summary": "接受或婉拒共舞邀请",
+        "security": [
+          {
+            "localSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "accept"
+                ],
+                "properties": {
+                  "accept": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "已处理"
+          },
+          "409": {
+            "description": "邀请失效、已处理或双方不在附近"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7432,6 +7578,32 @@
           "members",
           "durationMs"
         ]
+      },
+      "DanceInvite": {
+        "type": "object",
+        "required": [
+          "id",
+          "senderId",
+          "recipientId",
+          "nickname"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "senderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nickname": {
+            "type": "string"
+          }
+        }
       }
     }
   }

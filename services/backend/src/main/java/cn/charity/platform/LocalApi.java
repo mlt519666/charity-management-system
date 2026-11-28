@@ -175,6 +175,27 @@ public class LocalApi {
         return operations.dance(sessions.require(request,"user"),input);
     }
 
+    public record DanceInviteInput(UUID friendId) {}
+    public record DanceInviteReply(Boolean accept) {}
+
+    @PostMapping("/api/v1/plaza/dance-invitations")
+    LocalOperations.DanceInvite inviteDance(@RequestBody DanceInviteInput input,HttpServletRequest request) {
+        return operations.inviteDance(sessions.require(request,"user"),input.friendId());
+    }
+
+    @PostMapping("/api/v1/plaza/dance-invitations/{id}/respond")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void respondToDanceInvite(@PathVariable UUID id,@RequestBody DanceInviteReply input,HttpServletRequest request) {
+        UUID user=sessions.require(request,"user");
+        if (input.accept()==null) throw ApiException.invalid("DANCE_INVITE_REPLY","请选择接受或婉拒");
+        operations.respondToDanceInvite(user,id,input.accept());
+    }
+
+    @GetMapping("/api/v1/me/friends")
+    List<LocalOperations.Friend> friends(HttpServletRequest request) {
+        return operations.friends(sessions.require(request,"user"));
+    }
+
     @GetMapping("/api/v1/me/pig")
     HomeService.Pig pig(HttpServletRequest request) { return home.pig(sessions.require(request,"user")); }
 
