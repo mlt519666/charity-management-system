@@ -92,6 +92,15 @@ public class LocalApi {
         if (session!=null) session.removeAttribute("demo-user");
     }
 
+    @PostMapping("/api/v1/me/recovery-code")
+    Map<String,String> recoveryCode(HttpServletRequest request) {
+        return Map.of("code",accounts.recoveryCode(sessions.require(request,"user")));
+    }
+
+    @PostMapping("/api/v1/auth/recover")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void recover(@RequestBody LocalAccounts.Recovery input) { accounts.recover(input); }
+
     @GetMapping("/api/v1/projects")
     List<ProjectQueries.Project> projects() { return projects.publicProjects(); }
 
@@ -153,14 +162,12 @@ public class LocalApi {
     ResponseEntity<ChannelInbox.Accepted> mockPayment(@PathVariable UUID id, @RequestBody AmountInput input,
                                                        HttpServletRequest request) {
         donations.ensurePaymentAllowed(sessions.require(request,"user"),id);
+        var owner=donations.ownedHandoff(sessions.require(request,"user"),id);
+        if (!"ADULT".equals(owner.ageBand())
+            && new MockChannel.Event(null,"PAY",id,"CNY",input.amountFen()).amount()>MockChannel.MINOR_MAX_FEN) {
+            throw ApiException.invalid("MINOR_LIMIT","未成年用户每笔模拟捐赠最多 100 元");
+        }
         return accepted(channel.payment(id,input.amountFen()));
-    }
-
-    @PostMapping("/api/v1/demo/channel/handoffs/{id}/refunds")
-    ResponseEntity<ChannelInbox.Accepted> mockRefund(@PathVariable UUID id,
-        @RequestHeader("Idempotency-Key") UUID key,@RequestBody AmountInput input,HttpServletRequest request) {
-        donations.ownedHandoff(sessions.require(request,"user"),id);
-        return accepted(channel.refund(id,key,input.amountFen()));
     }
 
     @PostMapping(value="/integrations/v1/mock/events", consumes="application/json")
@@ -315,6 +322,24 @@ public class LocalApi {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void leavePlaza(HttpServletRequest request) { operations.leave(sessions.require(request,"user")); }
 
+    public record ContactSearch(String query) {}
+
+    @PostMapping("/api/v1/plaza/contacts")
+    List<LocalOperations.RiverContact> contacts(@RequestBody ContactSearch input,HttpServletRequest request) {
+        return operations.contacts(sessions.require(request,"user"),input.query());
+    }
+
+    @PostMapping("/api/v1/me/friends/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void addFriend(@PathVariable UUID id,HttpServletRequest request) {
+        operations.addFriend(sessions.require(request,"user"),id);
+    }
+
+    @GetMapping("/api/v1/me/interactions")
+    List<LocalOperations.Interaction> interactions(HttpServletRequest request) {
+        return operations.interactions(sessions.require(request,"user"));
+    }
+
     @PostMapping("/api/v1/plaza/posts")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String,String> createPost(@RequestBody LocalOperations.PostInput input,HttpServletRequest request) {
@@ -364,6 +389,31 @@ public class LocalApi {
     List<LocalOperations.Post> content(HttpServletRequest request) {
         sessions.requireCapability(request,"COMMUNITY");
         return operations.posts(null,true);
+    }
+
+    public record CommentInput(String body) {}
+
+    @GetMapping("/api/v1/plaza/posts/{id}/comments")
+    List<LocalOperations.LanternComment> comments(@PathVariable UUID id) {
+        return operations.comments(id);
+    }
+
+    @PostMapping("/api/v1/plaza/posts/{id}/comments")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void comment(@PathVariable UUID id,@RequestBody CommentInput input,HttpServletRequest request) {
+        operations.comment(sessions.require(request,"user"),id,input.body());
+    }
+
+    @GetMapping("/api/v1/admin/lantern-comments")
+    List<LocalOperations.LanternComment> moderationComments(HttpServletRequest request) {
+        sessions.requireCapability(request,"COMMUNITY");
+        return operations.comments(null);
+    }
+
+    @PostMapping("/api/v1/admin/lantern-comments/{id}/hide")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void hideComment(@PathVariable UUID id,HttpServletRequest request) {
+        operations.hideComment(sessions.requireCapability(request,"COMMUNITY"),id);
     }
 
     @PostMapping("/api/v1/admin/content/{id}/review")

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
-import type { DonationTicket, FeedEntry, GrowthRule, PlazaPost, Privacy, Project, Receipt, Support } from '../../shared/api'
+import type { DonationTicket, FeedEntry, GrowthRule, LanternComment, PlazaPost, Privacy, Project, Receipt, Support } from '../../shared/api'
 
 import type { RiverStop } from './riverStations'
 
@@ -11,10 +11,31 @@ const emit = defineEmits<{ refreshPublic: []; released: [kind: 'WISH' | 'LAMP', 
 const wishFilter = ref('')
 const kind = computed(() => props.panel === 'wish' ? 'WISH' : 'LAMP')
 const activeLantern = computed(() => props.publicPosts.find(item => item.kind === 'LAMP' && item.id === props.lanternId))
+const comments=ref<LanternComment[]>([])
+const commentBody=ref('')
+watch(()=>activeLantern.value?.id,async id=>{
+  comments.value=[]
+  commentBody.value=''
+  if(!id)return
+  try{
+    const rows=await api<LanternComment[]>('/plaza/posts/'+id+'/comments')
+    if(activeLantern.value?.id===id)comments.value=rows
+  }catch(problem){if(activeLantern.value?.id===id)failure.value=errorMessage(problem)}
+})
+function submitComment(){
+  const id=activeLantern.value?.id
+  if(!id)return
+  return run(async()=>{
+    await post('/plaza/posts/'+id+'/comments',{body:commentBody.value})
+    const rows=await api<LanternComment[]>('/plaza/posts/'+id+'/comments')
+    if(activeLantern.value?.id===id){comments.value=rows;commentBody.value=''}
+  },'评论已发布')
+}
 const publishedLanterns = computed(() => props.publicPosts.filter(item => item.kind === 'LAMP'))
 const wishes = computed(() => props.publicPosts.filter(item => item.kind === 'WISH' &&
   (item.body + ' ' + item.signature).toLowerCase().includes(wishFilter.value.trim().toLowerCase())))
 const privacy = ref<Privacy>()
+const recoveryCode = ref('')
 const posts = ref<PlazaPost[]>([])
 const reports = ref<Support[]>([])
 const tickets = ref<DonationTicket[]>([])
@@ -108,6 +129,7 @@ watch(() => props.signedIn, signedIn => {
   if (signedIn) void run(refresh)
   else {
     privacy.value = undefined
+    recoveryCode.value = ''
     posts.value = []
     reports.value = []
     tickets.value = []
@@ -143,12 +165,20 @@ watch(() => props.panel, panel => {
         <button class="secondary" @click="reportPost(activeLantern.id)">举报</button>
       </div>
       <button class="secondary" @click="emit('open','lantern')">放自己的河灯</button>
+      <h3>评论</h3>
+      <ul class="clean"><li v-for="item in comments" :key="item.id" class="record">
+        <p>{{ item.body }}</p><small>{{ item.nickname }} · {{ chinaDateTime(item.createdAt) }}</small>
+      </li></ul>
+      <form v-if="signedIn" @submit.prevent="submitComment">
+        <label class="field">写评论<textarea v-model.trim="commentBody" required maxlength="300"></textarea></label>
+        <button :disabled="busy || !privacy?.interactionAllowed">发布评论</button>
+      </form>
     </article>
     <template v-else>
       <form v-if="signedIn" @submit.prevent="submitPost">
         <label class="field">内容<textarea v-model.trim="entry.body" maxlength="300" required></textarea></label>
         <label class="field">署名<input v-model.trim="entry.signature" maxlength="36" placeholder="留空则匿名"></label>
-        <label class="check"><input v-model="entry.isPublic" type="checkbox"> 审核通过后公开</label>
+        <label class="check"><input v-model="entry.isPublic" type="checkbox"> {{panel==='wish'?'审核通过后公开':'直接公开河灯'}}</label>
         <div class="action">
           <button :disabled="busy || !privacy?.interactionAllowed">{{ panel === 'wish' ? '放飞心愿' : '放入河流' }}</button>
           <button v-if="!privacy?.interactionAllowed" class="secondary" type="button" @click="emit('open','privacy')">开启互动权限</button>
@@ -186,11 +216,14 @@ watch(() => props.panel, panel => {
       <h2>隐私设置</h2>
       <form v-if="privacy" @submit.prevent="setPrivacy">
         <p>{{ privacy.nickname }} · {{ statusName(privacy.ageBand) }}</p>
+        <p class="small">用户 ID <code>{{ privacy.id }}</code></p>
         <label class="check"><input v-model="privacy.donationAnonymous" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">默认匿名捐赠</label>
-        <label class="check"><input v-model="privacy.plazaVisible" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">公开在线小猪、昵称和成长值</label>
-        <label class="check"><input v-model="privacy.interactionAllowed" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">允许广场互动</label>
+        <label class="check"><input v-model="privacy.plazaVisible" type="checkbox">公开在线小猪、昵称和成长值</label>
+        <label class="check"><input v-model="privacy.interactionAllowed" type="checkbox">允许广场互动</label>
         <button :disabled="busy">保存隐私设置</button>
       </form>
+      <button type="button" class="secondary" :disabled="busy" @click="run(async () => { recoveryCode = (await post<{code:string}>('/me/recovery-code')).code })">生成一次性密码恢复码</button>
+      <p v-if="recoveryCode">请保存到安全位置。重新生成会替换旧码。<br><code>{{ recoveryCode }}</code></p>
     </section>
     <section id="growth" class="card tint">
       <h2>成长规则与喂养记录</h2>

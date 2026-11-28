@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RoleGuide from '../../shared/RoleGuide.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
 import type { Handoff, Pig, Plaza, PlazaPost, Privacy, Project, Receipt } from '../../shared/api'
@@ -29,6 +30,26 @@ const outfitChoice=computed(()=>outfitStyle.value+'-'+outfitColor.value)
 const outfitOwned=computed(()=>wardrobe.value?.owned.includes(outfitChoice.value))
 const river = ref<InstanceType<typeof RiverHero>>()
 const peers = ref<RiverPeer[]>([])
+type Contact = { id:string; nickname:string; username:string|null; added:boolean }
+type Interaction = { id:number; nickname:string; gesture:string; occurredAt:string }
+const contactQuery=ref('')
+const contacts=ref<Contact[]>([])
+const interactions=ref<Interaction[]>([])
+const addedFriends=ref<string[]>([])
+
+function searchContacts(){
+  return run(async()=>{contacts.value=await post<Contact[]>('/plaza/contacts',{query:contactQuery.value})})
+}
+function addFriend(id:string){
+  return run(async()=>{
+    await post('/me/friends/'+id)
+    addedFriends.value.push(id)
+    message.value='已添加到好友'
+  })
+}
+function loadInteractions(){
+  return run(async()=>{interactions.value=await api<Interaction[]>('/me/interactions')})
+}
 const riverDistance=ref(4)
 const closePeerIds=ref<string[]>([])
 const peerId = ref('')
@@ -197,6 +218,9 @@ function leave() {
     if (userProfile.value?.plazaVisible) await post('/plaza/leave')
     await post('/me/logout')
     signedIn.value = false
+    contacts.value=[]
+    interactions.value=[]
+    addedFriends.value=[]
     userProfile.value = undefined
     peers.value=[]
     wardrobe.value=undefined
@@ -251,7 +275,7 @@ function progress(project: Project): number {
   <div class="shell game-shell">
     <header>
       <a class="brand game-brand" href="/"><span aria-hidden="true">✦</span>LINK公益</a>
-      <nav aria-label="后台入口"><a :href="orgUrl">组织方</a><a :href="adminUrl">平台后台</a></nav>
+      <nav aria-label="后台入口"><RoleGuide v-if="signedIn" role="user" /><a :href="orgUrl">组织方</a><a :href="adminUrl">平台后台</a></nav>
     </header>
     <nav class="river-map" aria-label="沿河站点">
       <a v-for="item in riverStations" :key="item.id" :href="'#' + item.id"
@@ -280,6 +304,18 @@ function progress(project: Project): number {
         </div>
         <section v-if="panel === 'nearby'" class="card">
           <h2>附近小猪</h2>
+          <template v-if="signedIn">
+            <form class="action" @submit.prevent="searchContacts">
+              <label>搜索公开用户<input v-model.trim="contactQuery" required maxlength="40" placeholder="用户 ID 或用户名"></label>
+              <button :disabled="busy">搜索</button>
+            </form>
+            <ul class="clean"><li v-for="contact in contacts" :key="contact.id">
+              <strong>{{ contact.nickname }}</strong> <small>{{ contact.username }}</small>
+              <button class="secondary" :disabled="busy || contact.added || addedFriends.includes(contact.id)" @click="addFriend(contact.id)">{{contact.added || addedFriends.includes(contact.id)?'已添加':'添加好友'}}</button>
+            </li></ul>
+            <button class="secondary" :disabled="busy" @click="loadInteractions">查看互动日志</button>
+            <ul class="clean"><li v-for="item in interactions" :key="item.id">{{ item.nickname }} · {{ item.gesture==='NUDGE'?'碰碰鼻尖':'一起跳' }} · {{ chinaDateTime(item.occurredAt) }}</li></ul>
+          </template>
           <p class="small muted">{{ nearbyPeers.length ? '点击昵称或场景中的小猪即可查看。' : '附近暂无可见的在线玩家。可以先和演示小猪互动。' }}</p>
           <ul class="clean star-list">
             <li v-for="peer in listedPeers" :key="peer.id"><button class="secondary" type="button"
@@ -302,6 +338,7 @@ function progress(project: Project): number {
                 <button class="secondary" @click="updatePresence('HOP')">一起跳</button>
               </template>
               <button class="secondary" @click="message=''; panel='nearby'">附近小猪</button>
+              <button v-if="signedIn && !selectedPeer.simulated" class="secondary" :disabled="busy || addedFriends.includes(selectedPeer.id)" @click="addFriend(selectedPeer.id)">{{addedFriends.includes(selectedPeer.id)?'已添加':'添加好友'}}</button>
             </div>
             <p v-if="!closeToPeer" class="muted">沿河走近这只小猪，就能打招呼。</p>
             <p v-else-if="!mayGreet" class="muted">双方开启互动后可以打招呼。</p>
@@ -373,7 +410,7 @@ function progress(project: Project): number {
             <progress :value="progress(project)" max="100" :aria-label="project.title + '募集进度'" />
             <ProjectDisclosure :project-id="project.id" />
             <p v-if="!project.donationOpen" class="small muted project-closed" role="status">{{ project.status === 'CLOSED' ? '项目已结束，模拟捐赠已关闭。' : '项目当前未开放模拟捐赠。' }}</p>
-            <template v-else-if="userProfile?.ageBand === 'ADULT'">
+            <template v-else-if="signedIn">
               <label class="check small"><input :checked="consentedProject === project.id" type="checkbox" @change="consentedProject = consentedProject === project.id ? '' : project.id"> 同意将本次模拟捐赠同步至我的记录</label>
               <button :disabled="busy || consentedProject !== project.id" @click="startDonation(project)">前往模拟渠道</button>
             </template>
@@ -386,7 +423,7 @@ function progress(project: Project): number {
         <template v-if="meritBox">
         <p>{{ meritBox.summary }}</p>
         <ProjectDisclosure :project-id="meritBox.id" />
-        <template v-if="userProfile?.ageBand === 'ADULT'">
+        <template v-if="signedIn">
           <label class="check small"><input :checked="consentedProject === meritBox.id" type="checkbox" @change="consentedProject = consentedProject === meritBox.id ? '' : meritBox.id"> 同意将本次模拟捐赠同步至我的记录</label>
           <button :disabled="busy || consentedProject !== meritBox.id || !meritBox.donationOpen" @click="startDonation(meritBox)">前往模拟爱心箱</button>
         </template>

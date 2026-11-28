@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RoleGuide from '../../shared/RoleGuide.vue'
 import BrushTitle from '../../shared/BrushTitle.vue'
 import WorkbenchSky from '../../shared/WorkbenchSky.vue'
 import '../../shared/workbench.css'
@@ -6,6 +7,8 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { API, api, chinaDateTime, errorMessage, money, post, statusName, toFen } from '../../shared/api'
 import type { AuditRow, ChannelEvent, Counts, DonationTicket, GrowthRule, LedgerRow, ManagedUser, PlatformAccess, PlazaPost, Project, ProjectReview, ProjectUpdate, Qualification, Reconciliation, StaffRole, Support } from '../../shared/api'
 import ReviewActions from './ReviewActions.vue'
+import type { LanternComment } from '../../shared/api'
+const lanternComments=ref<LanternComment[]>([])
 
 const sections = [
   ['overview','工作台','OVERVIEW'], ['projects','项目与机构','PROJECT'], ['finance','财务与票据','FINANCE'],
@@ -82,7 +85,8 @@ async function refresh() {
       break
     }
     case 'community': {
-      const [posts, inbox] = await Promise.all([api<PlazaPost[]>('/admin/content'), api<Support[]>('/admin/support')])
+      const [posts, inbox, comments] = await Promise.all([api<PlazaPost[]>('/admin/content'), api<Support[]>('/admin/support'),api<LanternComment[]>('/admin/lantern-comments')])
+      lanternComments.value=comments
       content.value = posts
       reports.value = inbox
       break
@@ -141,7 +145,7 @@ onMounted(assumeRole)
 <template>
   <div class="shell star-workbench">
     <WorkbenchSky />
-    <header><strong class="brand">平台工作台 · 本地演示</strong><a :href="userUrl">用户端</a></header>
+    <header><strong class="brand">平台工作台 · 本地演示</strong><RoleGuide role="admin" /><a :href="userUrl">用户端</a></header>
     <main>
       <section class="hero"><BrushTitle title="LINK公益平台管理" />
         <form class="horizontal short-form" @submit.prevent="assumeRole">
@@ -251,6 +255,13 @@ onMounted(assumeRole)
             </div>
           </div>
         </section>
+        <section class="card"><h2>河灯评论</h2>
+          <div v-for="comment in lanternComments" :key="comment.id" class="record">
+            <p>{{ comment.body }}</p><p class="muted">{{ comment.nickname }} · {{ chinaDateTime(comment.createdAt) }}</p>
+            <button v-if="!comment.hidden" class="secondary" :disabled="loading" @click="mutate('/admin/lantern-comments/'+comment.id+'/hide',{})">隐藏评论</button>
+            <span v-else class="tag">已隐藏</span>
+          </div>
+        </section>
         <section class="card"><h2>举报与服务工单</h2><p v-if="!reports.length" class="muted">暂无工单。</p>
           <article v-for="entry in reports" :key="entry.id" class="record">
             <div class="row"><strong>{{ statusName(entry.caseKind) }}</strong><span class="tag">{{ statusName(entry.state) }}</span></div><p>{{ entry.body }}</p>
@@ -271,7 +282,8 @@ onMounted(assumeRole)
         </section>
         <section class="card"><h2>用户与猪猪</h2>
           <div v-for="user in users" :key="user.id" class="record row">
-            <span>{{ user.nickname }} · {{ statusName(user.ageBand) }} · {{ user.points }} 点 · {{ statusName(user.status) }}</span>
+            <span>{{ user.nickname }} · {{ statusName(user.ageBand) }} · {{ user.points }} 点 · {{ statusName(user.status) }}<br>
+              <small>账号 {{ user.accountName || '演示身份' }} · ID {{ user.id }}</small></span>
             <button class="secondary" :disabled="loading" @click="mutate('/admin/users/' + user.id + '/state',{status:user.status === 'ACTIVE' ? 'RESTRICTED' : 'ACTIVE'})">{{ user.status === 'ACTIVE' ? '冻结' : '解冻' }}</button>
           </div>
         </section>

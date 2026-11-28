@@ -24,7 +24,7 @@ public class LocalOperations {
         this.channel=channel;
     }
 
-    public record Privacy(String nickname, String ageBand, boolean donationAnonymous, boolean plazaVisible,
+    public record Privacy(String id, String nickname, String ageBand, boolean donationAnonymous, boolean plazaVisible,
                           boolean interactionAllowed, long revision) {}
     public record PrivacyInput(boolean donationAnonymous, boolean plazaVisible, boolean interactionAllowed, long revision) {}
     public record PostInput(String kind,String body,String signature,Boolean isPublic) {}
@@ -35,7 +35,7 @@ public class LocalOperations {
     public record Ticket(String id,String title,String state,String netFen,OffsetDateTime issuedAt) {}
     public record Ledger(String id,String title,String transactionRef,String paidFen,String refundedFen,
                          String netFen,OffsetDateTime paidAt) {}
-    public record User(String id,String nickname,String ageBand,String status,int points,boolean plazaVisible) {}
+    public record User(String id,String accountName,String nickname,String ageBand,String status,int points,boolean plazaVisible) {}
     public record Audit(String id,String actorRef,String actionCode,String targetRef,String state,OffsetDateTime recordedAt) {}
     public record Reconciliation(long payments,long refunds,String donationNetFen,String ledgerNetFen,long differences) {}
     public record Donor(String reference,String amountFen,OffsetDateTime paidAt) {}
@@ -67,7 +67,7 @@ public class LocalOperations {
 
     public Privacy privacy(UUID user) {
         return db.sql("""
-            SELECT u.nickname,u.age_band,p.donation_anonymous,p.plaza_visible,p.interaction_allowed,p.revision
+            SELECT u.id,u.nickname,u.age_band,p.donation_anonymous,p.plaza_visible,p.interaction_allowed,p.revision
             FROM user_privacy p JOIN app_user u ON u.id=p.user_id WHERE p.user_id=:id
             """).param("id",user.toString()).query(Privacy.class).optional().orElseThrow(ApiException::missing);
     }
@@ -81,11 +81,11 @@ public class LocalOperations {
             UPDATE user_privacy SET donation_anonymous=:anonymous,plaza_visible=:visible,
               interaction_allowed=:interactions,revision=revision+1
             WHERE user_id=:id AND revision=:revision
-            """).param("anonymous",input.donationAnonymous() || !adult).param("visible",adult && input.plazaVisible())
-            .param("interactions",adult && input.interactionAllowed()).param("id",user.toString())
+            """).param("anonymous",input.donationAnonymous() || !adult).param("visible",input.plazaVisible())
+            .param("interactions",input.interactionAllowed()).param("id",user.toString())
             .param("revision",input.revision()).update();
         if (updated!=1) throw ApiException.conflict("PRIVACY_CHANGED","设置已更新，请刷新后重试");
-        if (!adult || !input.plazaVisible()) leave(user);
+        if (!input.plazaVisible()) leave(user);
         return privacy(user);
     }
 
@@ -130,6 +130,8 @@ public class LocalOperations {
                 WHERE user_id=:id AND (gesture_at IS NULL OR gesture_at<NOW(6)-INTERVAL 2 SECOND)
                 """).param("id",actor).param("gesture",input.gesture()).param("target",target).update();
             if (acted==0) throw ApiException.conflict("RIVER_WAIT","等一小会儿再打招呼");
+            db.sql("INSERT INTO river_interaction(actor_id,target_id,gesture) VALUES(:actor,:target,:gesture)")
+                .param("actor",actor).param("target",target).param("gesture",input.gesture()).update();
         }
         var peers=db.sql("""
             SELECT p.user_id id,u.nickname,g.growth_points points,g.worn_outfit outfit,p.river_distance distance,p.bank_offset offset,
@@ -145,6 +147,49 @@ public class LocalOperations {
     }
 
     public record RiverInput(double distance,double offset,UUID target,String gesture) {}
+    public record Interaction(long id,String nickname,String gesture,OffsetDateTime occurredAt) {}
+    public record RiverContact(String id,String username,String nickname,boolean added) {}
+
+    public List<Interaction> interactions(UUID user) {
+        return db.sql("""
+            SELECT i.id,u.nickname,i.gesture,i.occurred_at
+            FROM river_interaction i JOIN app_user u ON u.id=IF(i.actor_id=:id,i.target_id,i.actor_id)
+            WHERE i.actor_id=:id OR i.target_id=:id
+            ORDER BY i.occurred_at DESC,i.id DESC LIMIT 50
+            """).param("id",user.toString()).query(Interaction.class).list();
+    }
+
+    public List<RiverContact> contacts(UUID user,String query) {
+        active(user);
+        String term=ProjectWorkflow.required(query,40,"用户名或用户 ID");
+        boolean exact=term.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+        return db.sql("""
+            SELECT u.id,a.account_name username,u.nickname,(f.friend_id IS NOT NULL) added
+            FROM app_user u JOIN user_privacy p ON p.user_id=u.id AND p.plaza_visible
+            LEFT JOIN local_account a ON a.user_id=u.id
+            LEFT JOIN river_friend f ON f.friend_id=u.id AND f.user_id=:user
+            WHERE u.status='ACTIVE' AND u.id<>:user AND (
+                (:exact AND u.id=LOWER(:term)) OR
+                (NOT :exact AND (LOCATE(LOWER(:term),a.account_name)>0 OR LOCATE(LOWER(:term),LOWER(u.nickname))>0))
+            )
+            ORDER BY u.nickname,u.id LIMIT 15
+            """).param("user",user.toString()).param("exact",exact).param("term",term).query(RiverContact.class).list();
+    }
+
+    public void addFriend(UUID user,UUID target) {
+        active(user);
+        if (user.equals(target)) throw ApiException.invalid("FRIEND_INVALID","不能添加自己");
+        db.sql("""
+            INSERT INTO river_friend(user_id,friend_id)
+            SELECT :user,u.id FROM app_user u JOIN user_privacy p ON p.user_id=u.id AND p.plaza_visible
+            WHERE u.id=:target AND u.status='ACTIVE'
+            ON DUPLICATE KEY UPDATE river_friend.user_id=river_friend.user_id
+            """).param("user",user.toString()).param("target",target.toString()).update();
+        if (!db.sql("SELECT EXISTS(SELECT 1 FROM river_friend WHERE user_id=:user AND friend_id=:target)")
+            .param("user",user.toString()).param("target",target.toString()).query(Boolean.class).single())
+            throw ApiException.missing();
+    }
+
     public record RiverPeer(String id,String nickname,int points,String outfit,double distance,double offset,boolean interactive,
                             String gesture,OffsetDateTime gestureAt) {}
 
@@ -176,10 +221,60 @@ public class LocalOperations {
         if (signature.length()>36) throw ApiException.invalid("SIGNATURE_TOO_LONG","署名最多 36 个字符");
         boolean isPublic=!Boolean.FALSE.equals(input.isPublic());
         String id=UUID.randomUUID().toString();
-        db.sql("INSERT INTO plaza_post(id,user_id,kind,body,signature,is_public) VALUES(:id,:user,:kind,:body,:signature,:public)")
+        boolean publish=isPublic && "LAMP".equals(input.kind());
+        if ("LAMP".equals(input.kind())) checkCommunityText(body,signature);
+        String state=publish?"PUBLISHED":"SUBMITTED";
+        db.sql("""
+            INSERT INTO plaza_post(id,user_id,kind,body,signature,is_public,state,published_at)
+            VALUES(:id,:user,:kind,:body,:signature,:public,:state,IF(:publish,NOW(6),NULL))
+            """)
             .param("id",id).param("user",user.toString()).param("kind",input.kind()).param("body",body)
-            .param("signature",signature).param("public",isPublic).update();
-        return Map.of("id",id,"state",isPublic?"SUBMITTED":"PRIVATE");
+            .param("signature",signature).param("public",isPublic).param("state",state).param("publish",publish).update();
+        return Map.of("id",id,"state",isPublic?state:"PRIVATE");
+    }
+
+    public record LanternComment(String id,String postId,String nickname,String body,boolean hidden,OffsetDateTime createdAt) {}
+
+    public List<LanternComment> comments(UUID post) {
+        String columns="SELECT c.id,c.post_id,u.nickname,c.body,c.hidden,c.created_at FROM lantern_comment c JOIN app_user u ON u.id=c.user_id";
+        if(post==null) return db.sql(columns+" ORDER BY c.created_at DESC,c.id LIMIT 100").query(LanternComment.class).list();
+        return db.sql(columns+" "+"""
+            JOIN plaza_post p ON p.id=c.post_id
+            JOIN app_user author ON author.id=p.user_id AND author.status='ACTIVE'
+            WHERE p.id=:post AND p.kind='LAMP' AND p.is_public AND p.state='PUBLISHED'
+              AND p.published_at>NOW(6)-INTERVAL 24 HOUR AND NOT c.hidden AND u.status='ACTIVE'
+            ORDER BY c.created_at DESC,c.id LIMIT 50
+            """).param("post",post.toString()).query(LanternComment.class).list();
+    }
+
+    public void comment(UUID user,UUID post,String input) {
+        active(user);
+        if (!privacy(user).interactionAllowed()) throw ApiException.conflict("INTERACTION_OFF","请先开启广场互动权限");
+        String body=ProjectWorkflow.required(input,300,"评论");
+        checkCommunityText(body);
+        if (db.sql("""
+            INSERT INTO lantern_comment(id,post_id,user_id,body)
+            SELECT :id,p.id,:user,:body FROM plaza_post p JOIN app_user u ON u.id=p.user_id AND u.status='ACTIVE'
+            WHERE p.id=:post AND p.kind='LAMP' AND p.is_public AND p.state='PUBLISHED'
+              AND p.published_at>NOW(6)-INTERVAL 24 HOUR
+            """).param("id",UUID.randomUUID().toString()).param("post",post.toString())
+            .param("user",user.toString()).param("body",body).update()!=1) throw ApiException.missing();
+    }
+
+    @Transactional
+    public void hideComment(UUID actor,UUID id) {
+        if (db.sql("UPDATE lantern_comment SET hidden=TRUE WHERE id=:id AND NOT hidden")
+            .param("id",id.toString()).update()!=1) throw ApiException.missing();
+        audit.audit(actor,"LANTERN_COMMENT_HIDDEN",id.toString(),"HIDDEN");
+    }
+
+    private static void checkCommunityText(String... inputs) {
+        for(String input:inputs) {
+            String normalized=java.text.Normalizer.normalize(input,java.text.Normalizer.Form.NFKC)
+                .toLowerCase(java.util.Locale.ROOT).replaceAll("[\\p{P}\\p{Z}\\p{C}\\s]+","");
+            if(List.of("傻逼","煞笔","傻比","操你妈","他妈的","去死","fuck","bitch","killyourself").stream().anyMatch(normalized::contains))
+                throw ApiException.invalid("CONTENT_REJECTED","内容含有辱骂或攻击性词语，请修改后再发布");
+        }
     }
 
     @Transactional
@@ -324,8 +419,9 @@ public class LocalOperations {
 
     public List<User> users() {
         return db.sql("""
-            SELECT u.id,u.nickname,u.age_band,u.status,p.growth_points points,pr.plaza_visible
+            SELECT u.id,a.account_name,u.nickname,u.age_band,u.status,p.growth_points points,pr.plaza_visible
             FROM app_user u JOIN pig p ON p.user_id=u.id JOIN user_privacy pr ON pr.user_id=u.id
+            LEFT JOIN local_account a ON a.user_id=u.id
             ORDER BY u.created_at DESC,u.id LIMIT 100
             """).query(User.class).list();
     }

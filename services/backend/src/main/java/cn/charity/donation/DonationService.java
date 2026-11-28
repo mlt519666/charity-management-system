@@ -18,17 +18,17 @@ public class DonationService {
     public DonationService(JdbcClient db) { this.db = db; }
 
     public record Handoff(UUID id, UUID projectId, UUID channelProjectId, UUID consentId, OffsetDateTime expiresAt,
-                          String projectTitle, String unitFen, boolean acceptsPayment) {}
+                          String projectTitle, String organization, String ageBand, String unitFen, boolean acceptsPayment) {}
     public record HandoffView(UUID handoffId, String url, OffsetDateTime expiresAt) {}
     public record Receipt(UUID id, UUID handoffId, UUID projectId, String title, String status,
                           String paidFen, String refundedFen, String netFen, OffsetDateTime paidAt) {}
-    public record Result(String status, Receipt donation, String projectTitle, String unitFen) {}
+    public record Result(String status, Receipt donation, String projectTitle, String organization, String ageBand, String unitFen) {}
 
     private static final String HANDOFF_SELECT = """
-        SELECT h.id,c.project_id,h.channel_project_id,h.consent_id,h.expires_at,v.title project_title,v.unit_fen,
+        SELECT h.id,c.project_id,h.channel_project_id,h.consent_id,h.expires_at,v.title project_title,o.name organization,u.age_band,v.unit_fen,
                (p.fundraise_status='OPEN' AND NOW(6)>=v.starts_at AND NOW(6)<v.ends_at) accepts_payment
         FROM channel_handoff h JOIN channel_project c ON c.id=h.channel_project_id
-        JOIN project p ON p.id=c.project_id
+        JOIN project p ON p.id=c.project_id JOIN organization o ON o.id=p.org_id JOIN app_user u ON u.id=h.user_id
         JOIN project_version v ON v.project_id=p.id AND v.revision=p.published_revision
         WHERE h.user_id=:user
         """;
@@ -49,7 +49,7 @@ public class DonationService {
         int inserted = db.sql("""
             INSERT INTO consent_record (id,user_id,purpose,doc_version,action)
             SELECT :id,id,'DONATION_LINK','local-v1','GRANT' FROM app_user
-            WHERE id=:user AND status='ACTIVE' AND age_band='ADULT'
+            WHERE id=:user AND status='ACTIVE'
             """).param("id",id.toString()).param("user",user.toString()).update();
         if (inserted == 0) throw ApiException.missing();
         return id;
@@ -57,7 +57,7 @@ public class DonationService {
 
     @Transactional
     public HandoffView handoff(UUID user, UUID project, UUID key, UUID consent) {
-        db.sql("SELECT id FROM app_user WHERE id=:user AND age_band='ADULT' AND status='ACTIVE' FOR UPDATE")
+        db.sql("SELECT id FROM app_user WHERE id=:user AND status='ACTIVE' FOR UPDATE")
             .param("user",user.toString()).query(UUID.class).optional().orElseThrow(ApiException::missing);
         var prior = db.sql(HANDOFF_SELECT + " AND h.idem_key=:key")
             .param("user",user.toString()).param("key",key.toString()).query(Handoff.class).optional();
@@ -114,16 +114,16 @@ public class DonationService {
             .param("handoff",handoff.toString()).query(Receipt.class).optional();
         if (donation.isPresent()) {
             Receipt receipt=donation.get();
-            return new Result(receipt.status(),receipt,context.projectTitle(),context.unitFen());
+            return new Result(receipt.status(),receipt,context.projectTitle(),context.organization(),context.ageBand(),context.unitFen());
         }
         if (!context.acceptsPayment() || OffsetDateTime.now().isAfter(context.expiresAt())) {
-            return new Result("FAILED",null,context.projectTitle(),context.unitFen());
+            return new Result("FAILED",null,context.projectTitle(),context.organization(),context.ageBand(),context.unitFen());
         }
         String state=db.sql("""
             SELECT status FROM channel_event WHERE channel_code='MOCK' AND event_ref=:ref
             """).param("ref","pay-"+handoff).query(String.class).optional().orElse("RECEIVED");
         return new Result(List.of("CONFLICT","FAILED").contains(state)?"FAILED":"PENDING",
-            null,context.projectTitle(),context.unitFen());
+            null,context.projectTitle(),context.organization(),context.ageBand(),context.unitFen());
     }
 
     public void ensurePaymentAllowed(UUID user, UUID id) {

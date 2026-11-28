@@ -861,117 +861,6 @@
         }
       }
     },
-    "/api/v1/demo/channel/handoffs/{id}/refunds": {
-      "post": {
-        "operationId": "simulateRefund",
-        "summary": "生成签名模拟退款事件",
-        "tags": [
-          "模拟渠道"
-        ],
-        "security": [
-          {
-            "localSession": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Id"
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AmountInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "请求成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Accepted"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求格式错误或缺少请求头",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "需登录或回调验签失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "身份无权限",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不可见或不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "事件冲突或跳转过期",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Accepted"
-                    },
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "业务约束失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/integrations/v1/mock/events": {
       "post": {
         "operationId": "receiveMockEvent",
@@ -1424,6 +1313,66 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/plaza/posts/{id}/comments": {
+      "get": {
+        "summary": "公开河灯评论",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": { "200": { "description": "已公开评论" } }
+      },
+      "post": {
+        "summary": "发表评论",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": { "204": { "description": "已发布" } }
+      }
+    },
+    "/api/v1/admin/lantern-comments": {
+      "get": {
+        "summary": "审核人员查看评论",
+        "responses": { "200": { "description": "评论列表" } }
+      }
+    },
+    "/api/v1/admin/lantern-comments/{id}/hide": {
+      "post": {
+        "summary": "隐藏评论",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": { "204": { "description": "已隐藏" } }
+      }
+    },
+    "/api/v1/plaza/contacts": {
+      "post": {
+        "summary": "按完整 ID 或用户名片段查找公开用户",
+        "responses": { "200": { "description": "搜索结果" } }
+      }
+    },
+    "/api/v1/me/friends/{id}": {
+      "post": {
+        "summary": "添加公开用户到好友",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": { "204": { "description": "已添加" } }
+      }
+    },
+    "/api/v1/me/interactions": {
+      "get": {
+        "summary": "读取最近 50 条互动记录",
+        "responses": { "200": { "description": "互动对象、动作及时间" } }
+      }
+    },
+    "/api/v1/me/recovery-code": {
+      "post": {
+        "summary": "为当前账号生成一次性密码恢复码",
+        "responses": { "200": { "description": "新的恢复码" } }
+      }
+    },
+    "/api/v1/auth/recover": {
+      "post": {
+        "summary": "用恢复码重置密码",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["account", "code", "password"],
+          "properties": { "account": { "type": "string" }, "code": { "type": "string" }, "password": { "type": "string", "minLength": 8 } }
+        } } } },
+        "responses": { "204": { "description": "密码已重置，恢复码已作废" } }
       }
     },
     "/api/v1/auth/login": {
@@ -6007,7 +5956,7 @@
           "password": {
             "type": "string",
             "format": "password",
-            "minLength": 10,
+            "minLength": 8,
             "maxLength": 128
           }
         },

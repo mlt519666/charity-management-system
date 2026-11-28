@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api, ApiError, errorMessage, money, post, statusName } from '../../shared/api'
+import { api, chinaDateTime, toFen, errorMessage, money, post, statusName } from '../../shared/api'
 import type { Result } from '../../shared/api'
 import RiverHero from './RiverHero.vue'
 import './game.css'
@@ -9,38 +9,17 @@ const handoff = new URLSearchParams(window.location.search).get('handoff')
 const result = ref<Result>()
 const payment = ref('50.00')
 const units = ref(1)
-const refund = ref('20.00')
+const confirmation = ref<{ amount: string; time: string }>()
 const busy = ref(false)
 const failure = ref('')
 const message = ref('')
 const endpoint = '/demo/channel/handoffs/' + encodeURIComponent(handoff ?? '')
-const refundStorageKey = 'charity:pending-refund:' + handoff
-type PendingRefund = { key: string; amountFen: string; refundedBefore: string }
-
-function pendingRefund(): PendingRefund | null {
-  const stored = sessionStorage.getItem(refundStorageKey)
-  return stored ? JSON.parse(stored) as PendingRefund : null
-}
-
-function toFen(yuan: string): string {
-  if (!/^[0-9]{1,5}(\.[0-9]{1,2})?$/.test(yuan)) throw new Error('请输入最多两位小数的金额')
-  const [whole, decimal = ''] = yuan.split('.')
-  const fen = BigInt(whole) * 100n + BigInt(decimal.padEnd(2, '0'))
-  if (fen <= 0n || fen > 1000000n) throw new Error('金额范围为 0.01 至 10,000 元')
-  return fen.toString()
-}
 async function refresh() {
   if (!handoff) throw new Error('缺少渠道关联号，请从公益项目发起')
   const previousStatus = result.value?.status
   result.value = await api<Result>('/me/handoffs/' + encodeURIComponent(handoff))
-  const pending = pendingRefund()
   const donation = result.value.donation
-  if (pending && donation && pending.refundedBefore !== donation.refundedFen) {
-    sessionStorage.removeItem(refundStorageKey)
-    message.value = donation.netFen === '0'
-      ? '模拟捐赠已全额退款，净额 ¥0.00。'
-      : '退款状态已更新，当前净额 ' + money(donation.netFen) + '。'
-  } else if (previousStatus === 'PENDING' && result.value.status === 'CONFIRMED' && donation) {
+  if (previousStatus === 'PENDING' && result.value.status === 'CONFIRMED' && donation) {
     message.value = '模拟捐赠已确认，金额 ' + money(donation.paidFen) + '。'
   } else if (result.value.status === 'FAILED') {
     message.value = ''
@@ -64,41 +43,22 @@ async function waitFor(check: (value: Result) => boolean) {
   }
   message.value = '渠道已接收，仍在确认。可稍后刷新查看结果。'
 }
+function reviewPayment() {
+  failure.value = ''
+  try {
+    const unitFen = result.value?.unitFen
+    const amount = unitFen ? (BigInt(unitFen) * BigInt(units.value)).toString() : toFen(payment.value)
+    if (result.value?.ageBand !== 'ADULT' && BigInt(amount) > 10000n) throw new Error('未成年用户每笔模拟捐赠最多 100 元')
+    confirmation.value = { amount, time: new Date().toISOString() }
+  } catch (error) { failure.value = errorMessage(error) }
+}
 function pay() {
   return run(async () => {
-    const unitFen = result.value?.unitFen
-    const amountFen = unitFen ? (BigInt(unitFen) * BigInt(units.value)).toString() : toFen(payment.value)
-    if (BigInt(amountFen) > 1000000n) throw new Error('单笔模拟捐赠上限为 10,000 元')
-    await post(endpoint + '/payment', { amountFen })
-    message.value = '模拟渠道已提交支付事件。'
+    const amount = confirmation.value?.amount
+    if (!amount) return
+    await post(endpoint + '/payment', { amountFen: amount })
+    confirmation.value = undefined
     await waitFor(value => value.status !== 'PENDING')
-  })
-}
-function sendRefund(full: boolean) {
-  return run(async () => {
-    const record = result.value?.donation
-    if (!record) return
-    const amountFen = full ? record.netFen : toFen(refund.value)
-    if (result.value?.unitFen && BigInt(amountFen) % BigInt(result.value.unitFen) !== 0n) {
-      throw new Error('按份项目需按整份退款')
-    }
-    if (BigInt(amountFen) > BigInt(record.netFen)) throw new Error('退款不能超过剩余净额')
-    const pending = pendingRefund()
-    if (pending && pending.amountFen !== amountFen) {
-      throw new Error('上一笔退款仍在确认，请先刷新渠道结果')
-    }
-    const attempt = pending ?? { key: crypto.randomUUID(), amountFen, refundedBefore: record.refundedFen }
-    sessionStorage.setItem(refundStorageKey, JSON.stringify(attempt))
-    try {
-      await post(endpoint + '/refunds', { amountFen }, attempt.key)
-    } catch (error) {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-        sessionStorage.removeItem(refundStorageKey)
-      }
-      throw error
-    }
-    message.value = '模拟渠道已提交退款事件。'
-    await waitFor(value => value.donation?.refundedFen !== record.refundedFen)
   })
 }
 </script>
@@ -114,7 +74,7 @@ function sendRefund(full: boolean) {
       </section>
       <p v-if="failure" class="error" role="alert">{{ failure }}</p>
       <p v-if="message" class="notice" role="status">{{ message }}</p>
-      <form v-if="result?.status === 'PENDING'" class="card stack" @submit.prevent="pay">
+      <form v-if="result?.status === 'PENDING'" class="card stack" @submit.prevent="reviewPayment">
         <h2>{{ result.projectTitle }}</h2>
         <template v-if="result.unitFen">
           <label for="units">捐赠份数 · 每份 {{ money(result.unitFen) }}</label>
@@ -124,7 +84,7 @@ function sendRefund(full: boolean) {
           <label for="payment">捐赠金额（元）</label>
           <input id="payment" v-model.trim="payment" class="amount" inputmode="decimal" required>
         </template>
-        <div><button :disabled="busy" type="submit">确认模拟支付</button></div>
+        <div><button :disabled="busy" type="submit">核对捐赠信息</button></div>
       </form>
       <p v-if="result?.status === 'FAILED'" class="error" role="alert">模拟捐赠未确认。请返回项目页核对金额、余量和募集状态后重试。</p>
       <section v-if="result?.donation" class="card">
@@ -135,15 +95,23 @@ function sendRefund(full: boolean) {
           <div>净额 <strong>{{ money(result.donation.netFen) }}</strong></div>
         </div>
       </section>
-      <form v-if="result?.donation && result.donation.netFen !== '0'" class="card stack" @submit.prevent="sendRefund(false)">
-        <label for="refund">退款金额（元）</label>
-        <input id="refund" v-model.trim="refund" class="amount" inputmode="decimal" required>
-        <div class="action">
-          <button :disabled="busy" type="submit">模拟部分退款</button>
-          <button class="secondary" :disabled="busy" type="button" @click="sendRefund(true)">退还剩余金额</button>
-        </div>
-      </form>
+      <dialog v-if="confirmation" open class="card donation-confirm" aria-labelledby="donation-confirm-title">
+        <h2 id="donation-confirm-title">确认模拟捐赠</h2>
+        <dl>
+          <dt>金额</dt><dd>{{ money(confirmation.amount) }}</dd>
+          <dt>时间</dt><dd>{{ chinaDateTime(confirmation.time) }}</dd>
+          <dt>项目</dt><dd>{{ result?.projectTitle }}</dd>
+          <dt>组织方</dt><dd>{{ result?.organization }}</dd>
+        </dl>
+        <p>提交后由渠道确认。退款记录可在此查看。</p>
+        <button type="button" :disabled="busy" @click="pay">确认提交</button>
+        <button class="secondary" type="button" :disabled="busy" @click="confirmation = undefined">返回修改</button>
+      </dialog>
       <button class="secondary" :disabled="busy" @click="run(refresh)">刷新渠道结果</button>
     </main>
   </div>
 </template>
+
+<style scoped>
+.donation-confirm{position:fixed;inset:0;margin:auto;z-index:10;max-width:min(90vw,30rem);color:#eff7ff;background:#15243b}
+</style>

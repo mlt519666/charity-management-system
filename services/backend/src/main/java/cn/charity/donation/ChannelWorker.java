@@ -27,7 +27,7 @@ public class ChannelWorker {
 
     record Job(UUID id, UUID dedupeKey, int attempt) {}
     record Inbound(String payload, OffsetDateTime receivedAt) {}
-    record Link(UUID userId, UUID channelProjectId, String projectId, OffsetDateTime expiresAt, boolean syncAllowed) {}
+    record Link(UUID userId, UUID channelProjectId, String projectId, OffsetDateTime expiresAt, boolean syncAllowed, String ageBand) {}
     record Paid(UUID id, long paidFen, long refundedFen) {}
     record Funding(Long unitFen, long targetFen, boolean acceptsPayment) {}
 
@@ -73,8 +73,9 @@ public class ChannelWorker {
             SELECT h.user_id,h.channel_project_id,c.project_id,h.expires_at,
                 NOT EXISTS (SELECT 1 FROM consent_record r JOIN consent_record g ON g.id=h.consent_id
                     WHERE r.user_id=h.user_id AND r.purpose='DONATION_LINK' AND r.action='REVOKE'
-                      AND r.occurred_at >= g.occurred_at) sync_allowed
+                      AND r.occurred_at >= g.occurred_at) sync_allowed,u.age_band
             FROM channel_handoff h JOIN channel_project c ON c.id=h.channel_project_id AND c.channel_code='MOCK'
+            JOIN app_user u ON u.id=h.user_id
             WHERE h.id=:id FOR UPDATE OF h
             """).param("id",event.handoffId().toString()).query(Link.class).optional();
         if (candidate.isEmpty()) return "CONFLICT";
@@ -94,6 +95,7 @@ public class ChannelWorker {
         if (funding.unitFen() != null && amount % funding.unitFen() != 0) return "CONFLICT";
         if ("PAY".equals(event.kind())) {
             if (payment.isPresent()) return payment.get().paidFen() == amount ? "APPLIED" : "CONFLICT";
+            if (!"ADULT".equals(link.ageBand()) && amount>MockChannel.MINOR_MAX_FEN) return "CONFLICT";
             if (!funding.acceptsPayment() || receivedAt.isAfter(link.expiresAt())) return "CONFLICT";
             if (funding.unitFen() != null && !available(link.projectId(),funding.targetFen(),amount)) return "CONFLICT";
             UUID donation = UUID.randomUUID();

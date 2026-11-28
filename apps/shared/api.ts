@@ -46,7 +46,7 @@ export type Receipt = {
   paidFen: string; refundedFen: string; netFen: string; paidAt: string
 }
 export type Handoff = { handoffId: string; url: string; expiresAt: string }
-export type Result = { status: 'PENDING' | 'FAILED' | Receipt['status']; donation: Receipt | null; projectTitle: string; unitFen: string | null }
+export type Result = { status: 'PENDING' | 'FAILED' | Receipt['status']; donation: Receipt | null; projectTitle: string; organization: string; ageBand: string; unitFen: string | null }
 export type Pig = { id: string; balance: number; points: number }
 export type Counts = { projects: number; donations: number; refunds: number; pending: number; conflicts: number; netFen: string }
 export type ChannelEvent = { id: string; eventRef: string; status: string; receivedAt: string }
@@ -66,18 +66,19 @@ export type ProjectUpdate = {
 }
 export type Donor = { reference: string; amountFen: string; paidAt: string }
 export type Privacy = {
-  nickname: string; ageBand: string; donationAnonymous: boolean; plazaVisible: boolean
+  id: string; nickname: string; ageBand: string; donationAnonymous: boolean; plazaVisible: boolean
   interactionAllowed: boolean; revision: number
 }
 export type PlazaPost = { id: string; kind: string; body: string; signature: string; isPublic: boolean; state: string; reactions: number; createdAt: string }
 export type Plaza = { online: number; posts: PlazaPost[] }
+export type LanternComment = { id:string; postId:string; nickname:string; body:string; hidden:boolean; createdAt:string }
 export type Support = { id: string; caseKind: string; body: string; state: string; resolution: string | null; createdAt: string }
 export type DonationTicket = { id: string; title: string; state: string; netFen: string; issuedAt: string | null }
 export type LedgerRow = {
   id: string; title: string; transactionRef: string; paidFen: string; refundedFen: string; netFen: string; paidAt: string
 }
 export type Reconciliation = { payments: number; refunds: number; donationNetFen: string; ledgerNetFen: string; differences: number }
-export type ManagedUser = { id: string; nickname: string; ageBand: string; status: string; points: number; plazaVisible: boolean }
+export type ManagedUser = { id: string; accountName: string | null; nickname: string; ageBand: string; status: string; points: number; plazaVisible: boolean }
 export type AuditRow = { id: string; actorRef: string; actionCode: string; targetRef: string; state: string; recordedAt: string }
 export type FeedEntry = { id: string; points: number; occurredAt: string }
 export type GrowthRule = { version: number; pointsPerFeed: number }

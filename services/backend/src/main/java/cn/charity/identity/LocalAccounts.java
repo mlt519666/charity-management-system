@@ -6,6 +6,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
 import javax.crypto.SecretKeyFactory;
@@ -26,6 +27,7 @@ public class LocalAccounts {
     public LocalAccounts(JdbcClient db) { this.db=db; }
 
     public record Credentials(String account, String password) {}
+    public record Recovery(String account, String code, String password) {}
     public record Registration(String account, String password, String nickname, String ageBand, boolean accepted) {}
     record Stored(String userId, byte[] passwordSalt, byte[] passwordHash, String status) {}
 
@@ -46,7 +48,7 @@ public class LocalAccounts {
         db.sql("INSERT INTO app_user(id,nickname,age_band) VALUES(:id,:nickname,:age)")
             .param("id",id).param("nickname",nickname).param("age",age).update();
         try {
-            db.sql("INSERT INTO local_account VALUES(:id,:name,:salt,:hash)")
+            db.sql("INSERT INTO local_account(user_id,account_name,password_salt,password_hash) VALUES(:id,:name,:salt,:hash)")
                 .param("id",id).param("name",name).param("salt",salt).param("hash",hashed).update();
         } catch (DuplicateKeyException duplicate) {
             throw ApiException.conflict("ACCOUNT_EXISTS","该演示账号名已使用");
@@ -69,6 +71,43 @@ public class LocalAccounts {
         return UUID.fromString(match.get().userId());
     }
 
+    public String recoveryCode(UUID user) {
+        byte[] random=new byte[24];
+        RANDOM.nextBytes(random);
+        String code=HexFormat.of().formatHex(random);
+        if (db.sql("UPDATE local_account SET recovery_hash=:hash WHERE user_id=:id")
+            .param("hash",recoveryHash(code)).param("id",user.toString()).update()!=1) {
+            throw ApiException.invalid("RECOVERY_UNAVAILABLE","请使用自己注册的账号生成恢复码");
+        }
+        return code;
+    }
+
+    public void recover(Recovery input) {
+        String name=account(input.account());
+        String code=input.code();
+        if (code==null || !code.matches("[a-f0-9]{48}")) {
+            throw ApiException.invalid("RECOVERY_INVALID","账号或恢复码无效");
+        }
+        byte[] salt=new byte[16];
+        RANDOM.nextBytes(salt);
+        if (db.sql("""
+            UPDATE local_account a JOIN app_user u ON u.id=a.user_id
+            SET a.password_salt=:salt,a.password_hash=:hash,a.recovery_hash=NULL
+            WHERE a.account_name=:name AND a.recovery_hash=:code AND u.status='ACTIVE'
+            """).param("salt",salt).param("hash",hash(input.password(),salt)).param("name",name)
+            .param("code",recoveryHash(code)).update()!=1) {
+            throw ApiException.invalid("RECOVERY_INVALID","账号或恢复码无效");
+        }
+    }
+
+    private static byte[] recoveryHash(String code) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(code.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (GeneralSecurityException error) {
+            throw new IllegalStateException("Recovery hash unavailable",error);
+        }
+    }
+
     private String account(String value) {
         String name=value==null?"":value.strip().toLowerCase(Locale.ROOT);
         if (!name.matches("[a-z0-9][a-z0-9_.-]{2,39}")) {
@@ -78,8 +117,8 @@ public class LocalAccounts {
     }
 
     private byte[] hash(String password,byte[] salt) {
-        if (password==null || password.length()<10 || password.length()>128) {
-            throw ApiException.invalid("PASSWORD_INVALID","本地演示密码须为 10 至 128 个字符");
+        if (password==null || password.length()<8 || password.length()>128) {
+            throw ApiException.invalid("PASSWORD_INVALID","密码须为 8 至 128 个字符");
         }
         char[] chars=password.toCharArray();
         PBEKeySpec key=new PBEKeySpec(chars,salt,600_000,256);

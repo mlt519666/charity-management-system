@@ -17,7 +17,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @Profile("local & !prod")
 public class MockChannel {
-    public static final long MAX_FEN = 1_000_000L;
+    public static final long MINOR_MAX_FEN = 10_000L;
     private final byte[] signingKey;
     private final ObjectMapper mapper;
     private final ChannelInbox inbox;
@@ -30,12 +30,10 @@ public class MockChannel {
 
     public record Event(String eventRef, String kind, UUID handoffId, String currency, String amountFen) {
         public long amount() {
-            if (amountFen == null || !amountFen.matches("[1-9][0-9]{0,6}")) {
+            if (amountFen == null || !amountFen.matches("[1-9][0-9]{0,17}")) {
                 throw ApiException.invalid("AMOUNT_INVALID","金额必须是正整数分");
             }
-            long value = Long.parseLong(amountFen);
-            if (value > MAX_FEN) throw ApiException.invalid("AMOUNT_INVALID","超出演示金额上限");
-            return value;
+            return Long.parseLong(amountFen);
         }
     }
 
