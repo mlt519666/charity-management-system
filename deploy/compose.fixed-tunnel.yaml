@@ -1,0 +1,21 @@
+services:
+  public-proxy:
+    image: node:24-alpine
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 64m
+    environment:
+      LINK_BACKEND_PORT: "8088"
+    volumes:
+      - ./public-proxy.mjs:/proxy.mjs:ro
+    command: ["node", "/proxy.mjs"]
+  fixed-tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 128m
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?请配置命名隧道的令牌}"
+    depends_on:
+      - public-proxy
