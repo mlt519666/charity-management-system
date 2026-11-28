@@ -5768,7 +5768,7 @@
     "/api/v1/me/friends": {
       "get": {
         "operationId": "listFriends",
-        "summary": "查看好友及是否可以邀请共舞",
+        "summary": "查看好友在线状态、距离状态及最近的已发送邀请",
         "security": [
           {
             "localSession": []
@@ -5787,7 +5787,11 @@
                       "id",
                       "pigNumber",
                       "nickname",
-                      "canInvite"
+                      "canInvite",
+                      "online",
+                      "nearby",
+                      "inviteId",
+                      "inviteState"
                     ],
                     "properties": {
                       "id": {
@@ -5802,6 +5806,33 @@
                       },
                       "canInvite": {
                         "type": "boolean"
+                      },
+                      "online": {
+                        "type": "boolean"
+                      },
+                      "nearby": {
+                        "type": "boolean"
+                      },
+                      "inviteId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uuid"
+                      },
+                      "inviteState": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          null,
+                          "PENDING",
+                          "ACCEPTED",
+                          "DECLINED",
+                          "EXPIRED",
+                          "WITHDRAWN"
+                        ]
                       }
                     }
                   }
@@ -5901,6 +5932,36 @@
           },
           "409": {
             "description": "邀请失效、已处理或双方不在附近"
+          }
+        }
+      }
+    },
+    "/api/v1/plaza/dance-invitations/{id}/withdraw": {
+      "post": {
+        "operationId": "withdrawDanceInvite",
+        "summary": "撤回尚未处理的共舞邀请",
+        "security": [
+          {
+            "localSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已撤回"
+          },
+          "409": {
+            "description": "邀请已处理、已超时，或当前用户并非发起方"
           }
         }
       }

@@ -307,6 +307,10 @@ body:has(.game-shell),body:has(.game-channel){
 .river-social-list small,.river-social-empty{font-size:.78rem;color:#b2c5d9;line-height:1.5}
 .river-social-list small{margin-top:.18rem;font-variant-numeric:tabular-nums}
 .river-social-empty{margin:0}
+.river-friend-presence{display:block;color:#b2c5d9;font-size:.77rem;margin-top:.25rem}
+.river-friend-presence.is-online{color:#a6f0d9}
+.river-friend-invite{margin:.22rem 0 0;color:#f5d9ac;font-size:.77rem}
+.river-friend-invite:empty{display:none}
 .pig-number{display:flex;flex-wrap:wrap;align-items:end;gap:.4rem .55rem;margin:.55rem 0}
 .pig-number label{display:grid;gap:.28rem;width:min(100%,13rem)}
 .pig-number input{font-family:ui-monospace,Consolas,monospace}

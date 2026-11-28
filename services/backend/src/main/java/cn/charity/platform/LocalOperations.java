@@ -165,7 +165,8 @@ public class LocalOperations {
     public record DanceInput(UUID id) {}
     public record DanceInvite(String id,String senderId,String recipientId,String nickname) {}
     record InvitePair(UUID senderId,UUID recipientId) {}
-    public record Friend(String id,String pigNumber,String nickname,boolean canInvite) {}
+    public record Friend(String id,String pigNumber,String nickname,boolean online,boolean nearby,
+                         boolean canInvite,String inviteId,String inviteState) {}
 
     private static final String AVAILABLE_FRIEND = """
         from plaza_presence own cross join plaza_presence peer
@@ -178,12 +179,25 @@ public class LocalOperations {
 
     public List<Friend> friends(UUID user) {
         return db.sql("""
-            SELECT u.id,n.pig_number,u.nickname,EXISTS(SELECT 1
-            """ + AVAILABLE_FRIEND + """
-            ) can_invite
-            FROM river_friend f JOIN app_user u ON u.id=f.friend_id AND u.status='ACTIVE'
-            JOIN pig_public_identity n ON n.user_id=u.id
-            WHERE f.user_id=:actor ORDER BY u.nickname,u.id
+            WITH roster AS (
+                SELECT u.id,n.pig_number,u.nickname,peer.user_id IS NOT NULL online,
+                       COALESCE(POW(own.river_distance-peer.river_distance,2)+POW(own.bank_offset-peer.bank_offset,2)<=64,FALSE) nearby,
+                       mine.interaction_allowed AND theirs.interaction_allowed interactive,
+                       i.id invite_id,
+                       IF(i.state='PENDING' AND i.expires_at<=NOW(6),'EXPIRED',i.state) invite_state,
+                       i.expires_at
+                FROM river_friend f JOIN app_user u ON u.id=f.friend_id AND u.status='ACTIVE'
+                JOIN pig_public_identity n ON n.user_id=u.id
+                JOIN user_privacy theirs ON theirs.user_id=u.id
+                JOIN user_privacy mine ON mine.user_id=f.user_id
+                LEFT JOIN plaza_presence peer ON peer.user_id=u.id AND theirs.plaza_visible AND peer.last_seen>NOW(6)-INTERVAL 15 SECOND
+                LEFT JOIN plaza_presence own ON own.user_id=f.user_id AND mine.plaza_visible AND own.last_seen>NOW(6)-INTERVAL 15 SECOND
+                LEFT JOIN river_dance_invite i ON i.sender_id=f.user_id AND i.recipient_id=f.friend_id
+                WHERE f.user_id=:actor
+            )
+            SELECT id,pig_number,nickname,online,nearby,invite_id,invite_state,
+                   nearby AND interactive AND (invite_id IS NULL OR invite_state='WITHDRAWN' OR expires_at<=NOW(6)) can_invite
+            FROM roster ORDER BY nearby DESC,online DESC,nickname,id
             """).param("actor",user.toString()).query(Friend.class).list();
     }
 
@@ -211,9 +225,9 @@ public class LocalOperations {
             INSERT INTO river_dance_invite(sender_id,recipient_id,id,expires_at,state)
             VALUES(:actor,:target,:id,NOW(6)+INTERVAL 60 SECOND,'PENDING')
             ON DUPLICATE KEY UPDATE
-              id=IF(expires_at<=NOW(6),:id,id),
-              state=IF(expires_at<=NOW(6),'PENDING',state),
-              expires_at=IF(expires_at<=NOW(6),NOW(6)+INTERVAL 60 SECOND,expires_at)
+              id=IF(expires_at<=NOW(6) OR state='WITHDRAWN',:id,id),
+              expires_at=IF(id=:id,NOW(6)+INTERVAL 60 SECOND,expires_at),
+              state=IF(id=:id,'PENDING',state)
             """).param("actor",actor).param("target",target).param("id",UUID.randomUUID().toString()).update();
         return db.sql("""
             SELECT i.id,i.sender_id,i.recipient_id,u.nickname FROM river_dance_invite i
@@ -221,6 +235,14 @@ public class LocalOperations {
             WHERE i.sender_id=:actor AND i.recipient_id=:target AND i.state='PENDING'
             """).param("actor",actor).param("target",target).query(DanceInvite.class).optional()
             .orElseThrow(()->ApiException.conflict("DANCE_INVITE_WAIT","请稍后再邀请这位好友"));
+    }
+
+    public void withdrawDanceInvite(UUID user,UUID id) {
+        if (db.sql("""
+            UPDATE river_dance_invite SET state='WITHDRAWN'
+            WHERE id=:id AND sender_id=:user AND state='PENDING' AND expires_at>NOW(6)
+            """).param("id",id.toString()).param("user",user.toString()).update()!=1)
+            throw ApiException.conflict("DANCE_INVITE_CLOSED","只能撤回尚未处理且未超时的邀请");
     }
 
     @Transactional

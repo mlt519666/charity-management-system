@@ -35,7 +35,9 @@ const river = ref<InstanceType<typeof RiverHero>>()
 const peers = ref<RiverPeer[]>([])
 type Contact = { id:string; pigNumber:string; nickname:string; username:string|null; added:boolean }
 type Interaction = { id:number; nickname:string; gesture:string; occurredAt:string }
-type Friend = { id:string; pigNumber:string; nickname:string; canInvite:boolean }
+const inviteLabels = {PENDING:'等待回应',ACCEPTED:'对方已接受',DECLINED:'对方已婉拒',EXPIRED:'邀请已超时',WITHDRAWN:'邀请已撤回'}
+type Friend = { id:string; pigNumber:string; nickname:string; online:boolean; nearby:boolean; canInvite:boolean
+  inviteId:string|null; inviteState:keyof typeof inviteLabels|null }
 type DanceInvite = { id:string; senderId:string; recipientId:string; nickname:string }
 const contactQuery=ref('')
 const contacts=ref<Contact[]>([])
@@ -47,11 +49,12 @@ const socialTab=ref<'nearby'|'friends'|'history'>('nearby')
 const incomingInvite=computed(()=>invitations.value.find(item=>item.recipientId===userProfile.value?.id))
 const friendIds=computed(()=>new Set(friends.value.map(friend=>friend.id)))
 
-function pendingInvite(id:string) {
-  return invitations.value.some(item=>item.senderId===userProfile.value?.id && item.recipientId===id)
-}
+let friendsRequest=0
+let friendsPolling=false
 async function loadFriends() {
-  friends.value=await api<Friend[]>('/me/friends')
+  const request=++friendsRequest
+  const rows=await api<Friend[]>('/me/friends')
+  if (request===friendsRequest) friends.value=rows
 }
 function openSocial(tab:typeof socialTab.value='nearby') {
   message.value=''
@@ -153,9 +156,15 @@ function startDance() {
 function inviteFriend(friend:Friend) {
   unlockAudio()
   return run(async()=>{
-    const invitation=await post<DanceInvite>('/plaza/dance-invitations',{friendId:friend.id})
-    invitations.value=[...invitations.value.filter(item=>item.id!==invitation.id),invitation]
-    message.value='已邀请'+friend.nickname
+    await post<DanceInvite>('/plaza/dance-invitations',{friendId:friend.id})
+    await loadFriends()
+  })
+}
+function withdrawInvite(friend:Friend) {
+  if (!friend.inviteId) return
+  return run(async()=>{
+    await post('/plaza/dance-invitations/'+friend.inviteId+'/withdraw')
+    await loadFriends()
   })
 }
 function replyInvite(invite:DanceInvite,accept:boolean) {
@@ -269,7 +278,6 @@ async function updatePresence(gesture?:RiverPeer['gesture']) {
       invitations.value=result.invitations ?? []
       if (result.dance) receiveDance(result.dance)
       else if (dance.value && !inDance.value) clearDance()
-      if (panel.value==='nearby' && socialTab.value==='friends' && !busy.value) await loadFriends()
     }
     if (gesture) {
       river.value?.perform(gesture,target,result.gestureDelayMs)
@@ -305,7 +313,13 @@ onMounted(() => {
     riverDistance.value=river.value?.location()?.distance ?? riverDistance.value
     closePeerIds.value=scenePeers.value.filter(peer=>river.value?.nearby(peer.id)).map(peer=>peer.id)
   },150)
-  presenceTimer=window.setInterval(()=>void updatePresence(),1900)
+  presenceTimer=window.setInterval(()=>{
+    void updatePresence()
+    if (signedIn.value && panel.value==='nearby' && socialTab.value==='friends' && !busy.value && !friendsPolling) {
+      friendsPolling=true
+      void loadFriends().catch(()=>{}).finally(()=>{friendsPolling=false})
+    }
+  },1900)
   window.addEventListener('hashchange', syncStop)
   syncStop()
   void run(async () => {
@@ -468,13 +482,19 @@ function progress(project: Project): number {
             <p v-if="!friends.length" class="river-social-empty">还没有好友。可在「附近」搜索并添加。</p>
             <ul v-else class="river-social-list" aria-label="好友列表">
               <li v-for="friend in friends" :key="friend.id">
-                <div><strong>{{ friend.nickname }}</strong><small>{{ friend.pigNumber }} · {{ friend.canInvite ? '附近可邀' : '暂不可邀' }}</small></div>
-                <button class="secondary" type="button" :disabled="busy || !friend.canInvite || pendingInvite(friend.id)" @click="inviteFriend(friend)">
-                  {{ pendingInvite(friend.id) ? '已发送' : '邀请共舞' }}
-                </button>
+                <div>
+                  <strong>{{ friend.nickname }}</strong>
+                  <small>{{ friend.pigNumber }}</small>
+                  <span class="river-friend-presence" :class="{'is-online':friend.online}">
+                    {{ friend.online ? (friend.nearby ? '在线 · 在附近' : '在线 · 不在附近') : '离线' }}
+                  </span>
+                  <p class="river-friend-invite" role="status">{{ friend.inviteState ? inviteLabels[friend.inviteState] : '' }}</p>
+                </div>
+                <button v-if="friend.inviteState==='PENDING'" class="secondary" type="button" :disabled="busy" @click="withdrawInvite(friend)">撤回邀请</button>
+                <button v-else class="secondary" type="button" :disabled="busy || !friend.canInvite" @click="inviteFriend(friend)">邀请共舞</button>
               </li>
             </ul>
-            <p v-if="friends.some(friend=>!friend.canInvite)" class="river-social-empty">走到同一段河岸，并同时开启在线可见和互动后即可邀请。</p>
+            <p v-if="friends.some(friend=>!friend.nearby)" class="river-social-empty">走到同一段河岸，并同时开启在线可见和互动后即可邀请。</p>
           </template>
           <template v-else>
             <h3>互动日志</h3>

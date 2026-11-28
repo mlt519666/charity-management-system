@@ -86,7 +86,7 @@ public class LocalAccounts {
                 SELECT role_code FROM local_staff_enrollment
                 WHERE code_hash=:code AND claimed_by IS NULL AND expires_at>NOW(6) FOR UPDATE
                 """).param("code",digest).query(String.class).optional()
-                .orElseThrow(()->ApiException.invalid("STAFF_CODE_INVALID","工号登记码无效、已使用或已过期"));
+                .orElseThrow(()->ApiException.invalid("STAFF_CODE_INVALID","登记码无效、已使用或已过期，请向部署管理员领取本站的新登记码"));
             db.sql("UPDATE local_staff_enrollment SET claimed_by=:staff WHERE code_hash=:code")
                 .param("staff",staff).param("code",digest).update();
             db.sql("INSERT INTO platform_role_assignment(staff_id,role_code) VALUES(:staff,:role)")
@@ -155,7 +155,9 @@ public class LocalAccounts {
         return db.sql("SELECT s.id FROM local_staff_login l JOIN staff_identity s ON s.id=l.staff_id "
             +association+" WHERE l.user_id=:id AND s.status='ACTIVE'")
             .param("id",user.toString()).query(UUID.class).optional().orElseThrow(()->
-                new ApiException(HttpStatus.FORBIDDEN,"ROLE_PENDING","请核对登录身份，机构账号须在资质通过后才能使用"));
+                new ApiException(HttpStatus.FORBIDDEN,"ROLE_PENDING","org".equals(identity)
+                    ? "请核对登录身份，机构账号须在资质通过后才能使用"
+                    : "该账号没有可用的平台岗位，请核对登录身份或联系系统管理员"));
     }
 
     public Login login(Credentials input) {

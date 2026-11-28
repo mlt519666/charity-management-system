@@ -196,6 +196,12 @@ public class LocalApi {
         return operations.friends(sessions.require(request,"user"));
     }
 
+    @PostMapping("/api/v1/plaza/dance-invitations/{id}/withdraw")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void withdrawDanceInvite(@PathVariable UUID id,HttpServletRequest request) {
+        operations.withdrawDanceInvite(sessions.require(request,"user"),id);
+    }
+
     @GetMapping("/api/v1/me/pig")
     HomeService.Pig pig(HttpServletRequest request) { return home.pig(sessions.require(request,"user")); }
 
