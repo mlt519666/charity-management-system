@@ -66,7 +66,7 @@ export type ProjectUpdate = {
 }
 export type Donor = { reference: string; amountFen: string; paidAt: string }
 export type Privacy = {
-  id: string; nickname: string; ageBand: string; donationAnonymous: boolean; plazaVisible: boolean
+  id: string; pigNumber: string; nickname: string; ageBand: string; donationAnonymous: boolean; plazaVisible: boolean
   interactionAllowed: boolean; revision: number
 }
 export type PlazaPost = { id: string; kind: string; body: string; signature: string; isPublic: boolean; state: string; reactions: number; createdAt: string }

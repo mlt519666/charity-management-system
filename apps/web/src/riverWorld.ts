@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { outfitColors, riverStations, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance } from './riverStations'
 import { buildScenery, riverX } from './riverScenery'
+import { danceBeatSeconds } from './riverDanceAudio'
 
 type FeedingEffect = { delta: number; promoted: boolean }
 
@@ -289,12 +290,17 @@ export function createRiverWorld(
   let gesture: RiverPeer['gesture']
   let gestureTarget = ''
   let gestureTime = 0
+  let pendingGesture: { action:RiverPeer['gesture']; id:string; starts:number }|undefined
   let hintTime = -1
   function nearby(id:string) {
     const other=companions.get(id)?.model
     return Boolean(other && Math.hypot(other.position.x-pig.root.position.x,other.position.z-pig.root.position.z)<=4.7)
   }
-  function perform(action:RiverPeer['gesture'], id:string) {
+  function perform(action:RiverPeer['gesture'], id:string, delay=0) {
+    if (delay>0) {
+      pendingGesture={action,id,starts:performance.now()+delay}
+      return
+    }
     if (!nearby(id)) return
     gesture = action
     gestureTarget = id
@@ -312,7 +318,7 @@ export function createRiverWorld(
       const old=companions.get(peer.id)
       if (old) {
         if (old.peer.outfit!==peer.outfit) old.actor.wear(peer.outfit)
-        if (peer.gestureAt && peer.gestureAt!==old.peer.gestureAt) perform(peer.gesture,peer.id)
+        if (peer.gestureAt && peer.gestureAt!==old.peer.gestureAt) perform(peer.gesture,peer.id,peer.gestureDelayMs)
         old.peer=peer
         continue
       }
@@ -322,7 +328,7 @@ export function createRiverWorld(
       model.position.set(riverX(peer.distance)+peer.offset,.085,-peer.distance)
       scene.add(model)
       companions.set(peer.id,{peer,model,actor})
-      if (peer.gestureAt) perform(peer.gesture,peer.id)
+      if (peer.gestureAt) perform(peer.gesture,peer.id,peer.gestureDelayMs)
     }
   }
   const step = new THREE.Vector3()
@@ -439,6 +445,11 @@ export function createRiverWorld(
 
   function draw(dt: number) {
     time += dt
+    if (pendingGesture && performance.now()>=pendingGesture.starts) {
+      const {action,id}=pendingGesture
+      pendingGesture=undefined
+      perform(action,id)
+    }
     if (feeding) {
       mealTime += dt
       if (mealTime >= 2.65) {
@@ -535,10 +546,10 @@ export function createRiverWorld(
     if (dance && remaining>0) {
       const selfLeads = dance.selfId===dance.leaderId
       const leader = selfLeads ? pig.root : companions.get(dance.leaderId)?.model
-      const phase=(10_000-remaining)*Math.PI/500
+      const phase=(dance.durationMs-remaining)*Math.PI/(danceBeatSeconds*1000)
       if (leader) {
         stage.visible = true
-        stage.position.set(leader.position.x-1.9,.1,leader.position.z-.45)
+        stage.position.set(leader.position.x+1.7,.1,leader.position.z-.8)
         beams.forEach((beam,i)=>{
           beam.rotation.z=1.6+Math.sin(phase/2+i*Math.PI)*.35
           beam.rotation.x=Math.sin(phase/3+i)*.35

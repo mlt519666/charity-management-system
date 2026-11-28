@@ -30,8 +30,8 @@ export function pigStage(points: number) {
 }
 
 export type RiverPeer = {
-  id: string; nickname: string; points: number; distance: number; offset: number
-  interactive: boolean; gesture?: 'NUDGE' | 'HOP'; gestureAt?: string
+  id: string; pigNumber?: string; nickname: string; points: number; distance: number; offset: number
+  interactive: boolean; gesture?: 'NUDGE' | 'HOP'; gestureAt?: string; gestureDelayMs?: number
   simulated?: boolean
   outfit?: string | null
 }
@@ -40,5 +40,5 @@ export const outfitStyles = [{id:'cape',name:'披风'},{id:'coat',name:'绒马�
 export const outfitColors = [{id:'mint',name:'雾松绿',hex:0x66cdb3},{id:'plum',name:'星芋紫',hex:0x9d83df},
   {id:'peach',name:'蜜桃橙',hex:0xf1a269}] as const
 export type Wardrobe = {owned:string[];worn:string;available:number;catalog:string[]}
-export type RiverDance = { id:string; leaderId:string; nickname:string; remainingMs:number; members:string[] }
+export type RiverDance = { id:string; leaderId:string; nickname:string; durationMs:number; remainingMs:number; members:string[] }
 export type SceneDance = RiverDance & { selfId:string; ends:number }

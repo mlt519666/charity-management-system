@@ -24,7 +24,7 @@ public class LocalOperations {
         this.channel=channel;
     }
 
-    public record Privacy(String id, String nickname, String ageBand, boolean donationAnonymous, boolean plazaVisible,
+    public record Privacy(String id, String pigNumber, String nickname, String ageBand, boolean donationAnonymous, boolean plazaVisible,
                           boolean interactionAllowed, long revision) {}
     public record PrivacyInput(boolean donationAnonymous, boolean plazaVisible, boolean interactionAllowed, long revision) {}
     public record PostInput(String kind,String body,String signature,Boolean isPublic) {}
@@ -67,8 +67,9 @@ public class LocalOperations {
 
     public Privacy privacy(UUID user) {
         return db.sql("""
-            SELECT u.id,u.nickname,u.age_band,p.donation_anonymous,p.plaza_visible,p.interaction_allowed,p.revision
-            FROM user_privacy p JOIN app_user u ON u.id=p.user_id WHERE p.user_id=:id
+            SELECT u.id,n.pig_number,u.nickname,u.age_band,p.donation_anonymous,p.plaza_visible,p.interaction_allowed,p.revision
+            FROM user_privacy p JOIN app_user u ON u.id=p.user_id
+            JOIN pig_public_identity n ON n.user_id=u.id WHERE p.user_id=:id
             """).param("id",user.toString()).query(Privacy.class).optional().orElseThrow(ApiException::missing);
     }
 
@@ -124,35 +125,49 @@ public class LocalOperations {
             INSERT INTO plaza_presence(user_id,last_seen,river_distance,bank_offset) VALUES(:id,NOW(6),:distance,:offset)
             ON DUPLICATE KEY UPDATE last_seen=NOW(6),river_distance=:distance,bank_offset=:offset
             """).param("id",actor).param("distance",distance).param("offset",offset).update();
+        Long gestureDelay=null;
         if (target!=null) {
             int acted=db.sql("""
-                UPDATE plaza_presence SET gesture=:gesture,gesture_target=:target,gesture_at=NOW(6)
+                UPDATE plaza_presence SET gesture=:gesture,gesture_target=:target,
+                    gesture_at=NOW(6)+INTERVAL 2500000 MICROSECOND
                 WHERE user_id=:id AND (gesture_at IS NULL OR gesture_at<NOW(6)-INTERVAL 2 SECOND)
                 """).param("id",actor).param("gesture",input.gesture()).param("target",target).update();
             if (acted==0) throw ApiException.conflict("RIVER_WAIT","等一小会儿再打招呼");
             db.sql("INSERT INTO river_interaction(actor_id,target_id,gesture) VALUES(:actor,:target,:gesture)")
                 .param("actor",actor).param("target",target).param("gesture",input.gesture()).update();
+            gestureDelay=db.sql("""
+                SELECT TIMESTAMPDIFF(MICROSECOND,NOW(6),gesture_at) DIV 1000
+                FROM plaza_presence WHERE user_id=:actor
+                """).param("actor",actor).query(Long.class).single();
         }
         var peers=db.sql("""
-            SELECT p.user_id id,u.nickname,g.growth_points points,g.worn_outfit outfit,p.river_distance distance,p.bank_offset offset,
+            SELECT p.user_id id,n.pig_number,u.nickname,g.growth_points points,g.worn_outfit outfit,p.river_distance distance,p.bank_offset offset,
                    q.interaction_allowed interactive,
-                   IF(p.gesture_target=:id AND p.gesture_at>NOW(6)-INTERVAL 10 SECOND,p.gesture,NULL) gesture,
-                   IF(p.gesture_target=:id AND p.gesture_at>NOW(6)-INTERVAL 10 SECOND,p.gesture_at,NULL) gesture_at
+                   IF(p.gesture_target=:id AND p.gesture_at>NOW(6)-INTERVAL 1 SECOND,p.gesture,NULL) gesture,
+                   IF(p.gesture_target=:id AND p.gesture_at>NOW(6)-INTERVAL 1 SECOND,p.gesture_at,NULL) gesture_at,
+                   IF(p.gesture_target=:id,TIMESTAMPDIFF(MICROSECOND,NOW(6),p.gesture_at) DIV 1000,NULL) gesture_delay_ms
             FROM plaza_presence p JOIN app_user u ON u.id=p.user_id AND u.status='ACTIVE'
-            JOIN pig g ON g.user_id=u.id JOIN user_privacy q ON q.user_id=u.id AND q.plaza_visible
+            JOIN pig g ON g.user_id=u.id JOIN pig_public_identity n ON n.user_id=u.id
+            JOIN user_privacy q ON q.user_id=u.id AND q.plaza_visible
             WHERE p.user_id<>:id AND p.last_seen>NOW(6)-INTERVAL 15 SECOND AND ABS(p.river_distance-:distance)<=32
             ORDER BY ABS(p.river_distance-:distance),p.user_id LIMIT 16
             """).param("id",actor).param("distance",distance).query(RiverPeer.class).list();
         var dance = profile.interactionAllowed() ? nearbyDance(actor) : null;
-        return dance == null ? Map.of("online",online(),"peers",peers)
-            : Map.of("online",online(),"peers",peers,"dance",dance);
+        var result=new java.util.HashMap<String,Object>();
+        result.put("online",online());
+        result.put("peers",peers);
+        if (dance!=null) result.put("dance",dance);
+        if (gestureDelay!=null) result.put("gestureDelayMs",gestureDelay);
+        return result;
     }
 
     public record DanceInput(UUID id) {}
-    public record Dance(String id,String leaderId,String nickname,long remainingMs,List<String> members) {}
-    record DanceRow(String id,String leaderId,String nickname,long remainingMs) {}
+    public record Dance(String id,String leaderId,String nickname,long durationMs,long remainingMs,List<String> members) {}
+    record DanceRow(String id,String leaderId,String nickname,long durationMs,long remainingMs) {}
     private static final String DANCE = """
-        SELECT d.id,d.leader_id,u.nickname,TIMESTAMPDIFF(MICROSECOND,NOW(6),d.ends_at) DIV 1000 remaining_ms
+        SELECT d.id,d.leader_id,u.nickname,
+               TIMESTAMPDIFF(MICROSECOND,d.starts_at,d.ends_at) DIV 1000 duration_ms,
+               TIMESTAMPDIFF(MICROSECOND,NOW(6),d.ends_at) DIV 1000 remaining_ms
         FROM river_dance d JOIN app_user u ON u.id=d.leader_id AND u.status='ACTIVE'
         JOIN user_privacy q ON q.user_id=d.leader_id AND q.plaza_visible AND q.interaction_allowed
         JOIN plaza_presence leader ON leader.user_id=d.leader_id
@@ -175,10 +190,10 @@ public class LocalOperations {
     @Transactional
     public Dance dance(UUID user,DanceInput input) {
         String actor=user.toString();
-        active(user);
         db.sql("SELECT user_id FROM plaza_presence WHERE user_id=:id FOR UPDATE")
             .param("id",actor).query(String.class).optional()
             .orElseThrow(()->ApiException.conflict("DANCE_LOCATION","请先进入河岸"));
+        active(user);
         var profile=privacy(user);
         if (!profile.plazaVisible() || !profile.interactionAllowed())
             throw ApiException.conflict("DANCE_PRIVACY","请先开启广场在线和互动");
@@ -189,7 +204,7 @@ public class LocalOperations {
             id=UUID.randomUUID().toString();
             db.sql("""
                 INSERT INTO river_dance(id,leader_id,starts_at,ends_at)
-                VALUES(:id,:user,NOW(6),NOW(6)+INTERVAL 10 SECOND)
+                VALUES(:id,:user,NOW(6),NOW(6)+INTERVAL 32 SECOND)
                 """).param("id",id).param("user",actor).update();
         } else {
             id=input.id().toString();
@@ -199,6 +214,10 @@ public class LocalOperations {
             .orElseThrow(()->ApiException.conflict("DANCE_AWAY","共舞已结束或发起者走远了"));
         db.sql("INSERT INTO river_dance_member(dance_id,user_id) VALUES(:id,:user)")
             .param("id",id).param("user",actor).update();
+        if (!actor.equals(row.leaderId())) {
+            db.sql("INSERT INTO river_interaction(actor_id,target_id,gesture) VALUES(:actor,:leader,'DANCE')")
+                .param("actor",actor).param("leader",row.leaderId()).update();
+        }
         return danceView(row);
     }
 
@@ -208,12 +227,12 @@ public class LocalOperations {
             JOIN user_privacy p ON p.user_id=m.user_id AND p.plaza_visible AND p.interaction_allowed
             WHERE m.dance_id=:id ORDER BY m.user_id
             """).param("id",row.id()).query(String.class).list();
-        return new Dance(row.id(),row.leaderId(),row.nickname(),row.remainingMs(),members);
+        return new Dance(row.id(),row.leaderId(),row.nickname(),row.durationMs(),row.remainingMs(),members);
     }
 
     public record RiverInput(double distance,double offset,UUID target,String gesture) {}
     public record Interaction(long id,String nickname,String gesture,OffsetDateTime occurredAt) {}
-    public record RiverContact(String id,String username,String nickname,boolean added) {}
+    public record RiverContact(String id,String pigNumber,String username,String nickname,boolean added) {}
 
     public List<Interaction> interactions(UUID user) {
         return db.sql("""
@@ -226,19 +245,21 @@ public class LocalOperations {
 
     public List<RiverContact> contacts(UUID user,String query) {
         active(user);
-        String term=ProjectWorkflow.required(query,40,"用户名或用户 ID");
+        String term=ProjectWorkflow.required(query,40,"用户名或小猪编号");
         boolean exact=term.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+        boolean number=term.matches("(?i)p[0-9]{8}-[0-9]{4,}");
         return db.sql("""
-            SELECT u.id,a.account_name username,u.nickname,(f.friend_id IS NOT NULL) added
+            SELECT u.id,n.pig_number,a.account_name username,u.nickname,(f.friend_id IS NOT NULL) added
             FROM app_user u JOIN user_privacy p ON p.user_id=u.id AND p.plaza_visible
+            JOIN pig_public_identity n ON n.user_id=u.id
             LEFT JOIN local_account a ON a.user_id=u.id
             LEFT JOIN river_friend f ON f.friend_id=u.id AND f.user_id=:user
             WHERE u.status='ACTIVE' AND u.id<>:user AND (
-                (:exact AND u.id=LOWER(:term)) OR
-                (NOT :exact AND (LOCATE(LOWER(:term),a.account_name)>0 OR LOCATE(LOWER(:term),LOWER(u.nickname))>0))
+                (:exact AND u.id=LOWER(:term)) OR (:number AND n.pig_number=UPPER(:term)) OR
+                (NOT :exact AND NOT :number AND (LOCATE(LOWER(:term),a.account_name)>0 OR LOCATE(LOWER(:term),LOWER(u.nickname))>0))
             )
             ORDER BY u.nickname,u.id LIMIT 15
-            """).param("user",user.toString()).param("exact",exact).param("term",term).query(RiverContact.class).list();
+            """).param("user",user.toString()).param("exact",exact).param("number",number).param("term",term).query(RiverContact.class).list();
     }
 
     public void addFriend(UUID user,UUID target) {
@@ -255,8 +276,8 @@ public class LocalOperations {
             throw ApiException.missing();
     }
 
-    public record RiverPeer(String id,String nickname,int points,String outfit,double distance,double offset,boolean interactive,
-                            String gesture,OffsetDateTime gestureAt) {}
+    public record RiverPeer(String id,String pigNumber,String nickname,int points,String outfit,double distance,double offset,boolean interactive,
+                            String gesture,OffsetDateTime gestureAt,Long gestureDelayMs) {}
 
     public void leave(UUID user) {
         db.sql("DELETE FROM plaza_presence WHERE user_id=:id").param("id",user.toString()).update();

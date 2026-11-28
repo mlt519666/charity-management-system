@@ -32,7 +32,6 @@ const staff = ref<StaffRole[]>([])
 const roleChanges = ref<Record<string,string>>({})
 const can = (capability: string) => Boolean(access.value?.capabilities.includes(capability))
 const visibleSections = computed(() => sections.filter(section => can(section[2])))
-const userUrl = import.meta.env.BASE_URL === '/admin/' ? '/' : 'http://127.0.0.1:5173/'
 const totals = ref<Counts>()
 const events = ref<ChannelEvent[]>([])
 const projects = ref<Project[]>([])

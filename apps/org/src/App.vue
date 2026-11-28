@@ -22,7 +22,6 @@ const qualification = reactive({ evidenceRef: '', validTo: '' })
 const update = reactive({ kind: 'PROGRESS', body: '' })
 const form = reactive({ title: '', summary: '', beneficiary: '', budget: '', targetYuan: '', filingNo: '',
   startsAt: '', endsAt: '', fundingMode: 'AMOUNT', unitYuan: '', totalUnits: 1 })
-const userUrl = import.meta.env.BASE_URL === '/org/' ? '/' : 'http://127.0.0.1:5173/'
 
 function dateInput(value: string) {
   return new Date(new Date(value).getTime() + 8 * 3600_000).toISOString().slice(0, 16)

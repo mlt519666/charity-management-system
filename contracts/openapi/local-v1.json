@@ -1398,10 +1398,51 @@
     },
     "/api/v1/plaza/contacts": {
       "post": {
-        "summary": "按完整 ID 或用户名片段查找公开用户",
+        "summary": "按完整小猪编号或用户名片段查找公开用户",
         "responses": {
           "200": {
-            "description": "搜索结果"
+            "description": "搜索结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "pigNumber",
+                      "nickname",
+                      "added"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "pigNumber": {
+                        "type": "string",
+                        "pattern": "^P[0-9]{8}-[0-9]{4,}$",
+                        "examples": [
+                          "P20261128-0042"
+                        ]
+                      },
+                      "username": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "nickname": {
+                        "type": "string"
+                      },
+                      "added": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -3145,7 +3186,8 @@
                           "points",
                           "distance",
                           "offset",
-                          "interactive"
+                          "interactive",
+                          "pigNumber"
                         ],
                         "properties": {
                           "id": {
@@ -3190,12 +3232,29 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "pigNumber": {
+                            "type": "string",
+                            "pattern": "^P[0-9]{8}-[0-9]{4,}$",
+                            "examples": [
+                              "P20261128-0042"
+                            ]
+                          },
+                          "gestureDelayMs": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
                           }
                         }
                       }
                     },
                     "dance": {
                       "$ref": "#/components/schemas/RiverDance"
+                    },
+                    "gestureDelayMs": {
+                      "type": "integer",
+                      "description": "距本次互动动画开始的毫秒数"
                     }
                   }
                 }
@@ -6688,11 +6747,25 @@
               },
               "ageBand": {
                 "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "内部账号标识"
+              },
+              "pigNumber": {
+                "type": "string",
+                "pattern": "^P[0-9]{8}-[0-9]{4,}$",
+                "examples": [
+                  "P20261128-0042"
+                ]
               }
             },
             "required": [
               "nickname",
-              "ageBand"
+              "ageBand",
+              "id",
+              "pigNumber"
             ]
           }
         ]
@@ -7342,6 +7415,13 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 1,
+            "examples": [
+              32000
+            ]
           }
         },
         "required": [
@@ -7349,7 +7429,8 @@
           "leaderId",
           "nickname",
           "remainingMs",
-          "members"
+          "members",
+          "durationMs"
         ]
       }
     }

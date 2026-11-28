@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { errorMessage, post } from '../../shared/api'
+import { portalUrl } from '../../shared/sessionGate'
 const props=withDefaults(defineProps<{demoEnabled?:boolean}>(),{demoEnabled:false})
 const mode = ref<'login'|'register'|'recover'>('login')
 const code = ref('')
@@ -34,10 +35,10 @@ async function enter(role?: string) {
       }
     } else await post('/auth/login',{account:input.account,password:input.password,identity:input.identity})
     input.password = ''
-    if (role==='org' || !role && input.identity==='org') location.assign('/org/')
-    else if (role==='admin'||role==='reviewer'||role==='finance'||role==='auditor'||!role&&input.identity==='admin') location.assign('/admin/')
+    if (role==='org' || !role && input.identity==='org') location.assign(portalUrl('org'))
+    else if (role==='admin'||role==='reviewer'||role==='finance'||role==='auditor'||!role&&input.identity==='admin') location.assign(portalUrl('admin'))
     else if(location.pathname==='/channel') location.reload()
-    else location.assign('/')
+    else location.assign(portalUrl('user'))
   } catch (problem) {
     failure.value = errorMessage(problem)
   } finally { busy.value = false }

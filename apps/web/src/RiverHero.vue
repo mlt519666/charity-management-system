@@ -93,14 +93,14 @@ watch(() => props.dance, dance => world?.dance(dance))
 defineExpose({
   location: () => world?.location(),
   nearby: (id:string) => world?.nearby(id) ?? false,
-  perform: (action:RiverPeer['gesture'], id:string) => world?.perform(action,id),
+  perform: (action:RiverPeer['gesture'], id:string, delay?:number) => world?.perform(action,id,delay),
   announce,
 })
 watch(() => props.effect, effect => {
   if (!effect) return
   world?.play(effect.kind)
   const action = effect.kind === 'WISH' ? '萤火虫带着心愿飞上夜空。' : '你的河灯漂入了河湾。'
-  announce(action + (effect.isPublic ? '公开内容待审核。' : '仅自己可见。'), 5300)
+  announce(action + (effect.isPublic ? effect.kind === 'LAMP' ? '河灯已公开。' : '公开心愿待审核。' : '仅自己可见。'), 5300)
 })
 watch(() => props.feeding, meal => {
   if (!meal) {

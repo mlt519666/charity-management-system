@@ -216,7 +216,7 @@ watch(() => props.panel, panel => {
       <h2>隐私设置</h2>
       <form v-if="privacy" @submit.prevent="setPrivacy">
         <p>{{ privacy.nickname }} · {{ statusName(privacy.ageBand) }}</p>
-        <p class="small">用户 ID <code>{{ privacy.id }}</code></p>
+        <p class="small">小猪编号 <code>{{ privacy.pigNumber }}</code></p>
         <label class="check"><input v-model="privacy.donationAnonymous" type="checkbox" :disabled="privacy.ageBand !== 'ADULT'">默认匿名捐赠</label>
         <label class="check"><input v-model="privacy.plazaVisible" type="checkbox">公开在线小猪、昵称和成长值</label>
         <label class="check"><input v-model="privacy.interactionAllowed" type="checkbox">允许广场互动</label>

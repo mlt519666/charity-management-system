@@ -2,11 +2,13 @@
 import RoleGuide from '../../shared/RoleGuide.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
+import { portalUrl, signOut } from '../../shared/sessionGate'
 import type { Handoff, Pig, Plaza, PlazaPost, Privacy, Project, Receipt } from '../../shared/api'
 import ProjectDisclosure from './ProjectDisclosure.vue'
 import Community from './Community.vue'
 import RiverHero from './RiverHero.vue'
 import PigPortrait from './PigPortrait.vue'
+import { playDanceTrack } from './riverDanceAudio'
 import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, type RiverDance, type SceneDance, type RiverPeer, type RiverStop, type RiverTarget, type Wardrobe } from './riverStations'
 import './game.css'
 
@@ -30,7 +32,7 @@ const outfitChoice=computed(()=>outfitStyle.value+'-'+outfitColor.value)
 const outfitOwned=computed(()=>wardrobe.value?.owned.includes(outfitChoice.value))
 const river = ref<InstanceType<typeof RiverHero>>()
 const peers = ref<RiverPeer[]>([])
-type Contact = { id:string; nickname:string; username:string|null; added:boolean }
+type Contact = { id:string; pigNumber:string; nickname:string; username:string|null; added:boolean }
 type Interaction = { id:number; nickname:string; gesture:string; occurredAt:string }
 const contactQuery=ref('')
 const contacts=ref<Contact[]>([])
@@ -78,38 +80,28 @@ const danceAllowed = computed(()=>signedIn.value && userProfile.value?.plazaVisi
 const inDance = computed(()=>Boolean(dance.value?.members.includes(dance.value.selfId)))
 let audio:AudioContext|undefined
 let danceTimer:number|undefined
+let stopDanceTrack:(()=>void)|undefined
+
+function clearDance() {
+  dance.value=undefined
+  stopDanceTrack?.()
+  stopDanceTrack=undefined
+  window.clearTimeout(danceTimer)
+}
 
 function receiveDance(current?:RiverDance) {
   if (!current || !userProfile.value) return
   dance.value = {...current,selfId:userProfile.value.id,ends:performance.now()+current.remainingMs}
   window.clearTimeout(danceTimer)
-  danceTimer = window.setTimeout(()=>{dance.value=undefined},current.remainingMs)
-}
-
-function playBeat(remaining:number) {
-  const context=audio
-  if (!context || context.state!=='running') return
-  const end=context.currentTime+remaining/1000
-  const phase=10-remaining/1000
-  const first=Math.ceil(phase*2)
-  for (let beat=first, start=context.currentTime+first/2-phase; start<end; beat++,start+=.5) {
-    const note=context.createOscillator(), gain=context.createGain()
-    note.type=beat%2===0?'sine':'triangle'
-    note.frequency.setValueAtTime([130.81,164.81,196,220][beat%4]!,start)
-    gain.gain.setValueAtTime(.001,start)
-    gain.gain.exponentialRampToValueAtTime(.12,start+.025)
-    gain.gain.exponentialRampToValueAtTime(.001,start+.24)
-    note.connect(gain).connect(context.destination)
-    note.start(start)
-    note.stop(start+.25)
-  }
+  danceTimer = window.setTimeout(clearDance,current.remainingMs)
 }
 
 function startDance() {
-  if (!danceAllowed.value || inDance.value) return
+  if (!danceAllowed.value || inDance.value || busy.value) return
+  let audioReady:Promise<void>|undefined
   try {
     audio ??= new AudioContext()
-    void audio.resume().catch(()=>{})
+    audioReady=audio.resume().catch(()=>{})
   } catch { /* The scene works without audio when the browser lacks Web Audio. */ }
   return run(async()=>{
     const where=river.value?.location()
@@ -117,7 +109,11 @@ function startDance() {
     await post('/plaza/enter',where)
     const current=await post<RiverDance>('/plaza/dance',{id:dance.value?.id})
     receiveDance(current)
-    playBeat(current.remainingMs)
+    if (audio && audioReady) {
+      await audioReady
+      if (audio.state==='running' && dance.value?.id===current.id)
+        stopDanceTrack=playDanceTrack(audio,current.durationMs,Math.max(0,dance.value.ends-performance.now()))
+    }
     panel.value=undefined
   })
 }
@@ -142,8 +138,8 @@ const lanterns = computed(() => publicPosts.value.filter(post => post.kind === '
   .map(({ id, signature }) => ({ id, label: signature || '匿名河灯' })))
 const selectedProject = computed(() => projects.value.find(project => project.id === chosenProject.value))
 const meritBox = computed(() => projects.value.find(project => project.category === 'MERIT_BOX'))
-const orgUrl = import.meta.env.DEV ? 'http://127.0.0.1:5174/' : '/org/'
-const adminUrl = import.meta.env.DEV ? 'http://127.0.0.1:5175/' : '/admin/'
+const orgUrl = portalUrl('org')
+const adminUrl = portalUrl('admin')
 
 async function run(action: () => Promise<void>) {
   if (busy.value) return
@@ -213,15 +209,16 @@ async function updatePresence(gesture?:RiverPeer['gesture']) {
   const profile=userProfile.value, target=peerId.value
   if (!gesture) pinging=true
   try {
-    const result=await post<{peers:RiverPeer[];dance?:RiverDance}>('/plaza/enter',{
+    const result=await post<{peers:RiverPeer[];dance?:RiverDance;gestureDelayMs?:number}>('/plaza/enter',{
       ...location,...(gesture?{target,gesture}:{}),
     })
     if (signedIn.value && userProfile.value===profile) {
       peers.value=result.peers
       if (result.dance) receiveDance(result.dance)
+      else if (dance.value && !inDance.value) clearDance()
     }
     if (gesture) {
-      river.value?.perform(gesture,target)
+      river.value?.perform(gesture,target,result.gestureDelayMs)
       reportGesture(gesture==='HOP'?'一起跳了一下！':'小猪碰了碰鼻尖。')
     }
   } catch (problem) {
@@ -237,7 +234,7 @@ function reportGesture(text:string) {
 }
 function syncPrivacy(profile:Privacy) {
   userProfile.value=profile
-  if (!profile.plazaVisible || !profile.interactionAllowed) dance.value=undefined
+  if (!profile.plazaVisible || !profile.interactionAllowed) clearDance()
   if (!profile.plazaVisible) peers.value=[]
   else void updatePresence()
 }
@@ -266,14 +263,13 @@ onUnmounted(() => {
   window.clearInterval(locationTimer)
   window.removeEventListener('hashchange', syncStop)
   window.clearTimeout(mealTimer)
-  window.clearTimeout(danceTimer)
+  clearDance()
   void audio?.close()
 })
 function leave() {
   return run(async () => {
     if (userProfile.value?.plazaVisible) await post('/plaza/leave')
-    await post('/me/logout')
-    location.assign('/?identity=user')
+    await signOut()
     signedIn.value = false
     contacts.value=[]
     interactions.value=[]
@@ -366,15 +362,15 @@ function progress(project: Project): number {
           <h2>附近小猪</h2>
           <template v-if="signedIn">
             <form class="action" @submit.prevent="searchContacts">
-              <label>搜索公开用户<input v-model.trim="contactQuery" required maxlength="40" placeholder="用户 ID 或用户名"></label>
+              <label>搜索公开用户<input v-model.trim="contactQuery" required maxlength="40" placeholder="小猪编号或用户名"></label>
               <button :disabled="busy">搜索</button>
             </form>
             <ul class="clean"><li v-for="contact in contacts" :key="contact.id">
-              <strong>{{ contact.nickname }}</strong> <small>{{ contact.username }}</small>
+              <strong>{{ contact.nickname }}</strong> <small>{{ contact.pigNumber }} · {{ contact.username || '演示用户' }}</small>
               <button class="secondary" :disabled="busy || contact.added || addedFriends.includes(contact.id)" @click="addFriend(contact.id)">{{contact.added || addedFriends.includes(contact.id)?'已添加':'添加好友'}}</button>
             </li></ul>
             <button class="secondary" :disabled="busy" @click="loadInteractions">查看互动日志</button>
-            <ul class="clean"><li v-for="item in interactions" :key="item.id">{{ item.nickname }} · {{ item.gesture==='NUDGE'?'碰碰鼻尖':'一起跳' }} · {{ chinaDateTime(item.occurredAt) }}</li></ul>
+            <ul class="clean"><li v-for="item in interactions" :key="item.id">{{ item.nickname }} · {{ item.gesture==='DANCE'?'一起共舞':item.gesture==='NUDGE'?'碰碰鼻尖':'一起跳' }} · {{ chinaDateTime(item.occurredAt) }}</li></ul>
           </template>
           <p class="small muted">{{ nearbyPeers.length ? '点击昵称或场景中的小猪即可查看。' : '附近暂无可见的在线玩家。可以先和演示小猪互动。' }}</p>
           <ul class="clean star-list">
@@ -389,6 +385,7 @@ function progress(project: Project): number {
           <template v-if="selectedPeer">
             <div class="pig-profile-header">
               <div><h2>{{ selectedPeer.nickname }}</h2><span v-if="selectedPeer.simulated" class="tag">演示小猪</span>
+                <p v-else-if="selectedPeer.pigNumber" class="small muted">小猪编号 {{ selectedPeer.pigNumber }}</p>
                 <p>{{ pigStage(selectedPeer.points).name }} · {{ selectedPeer.points }} 点成长值</p></div>
               <PigPortrait :outfit="selectedPeer.outfit" />
             </div>
@@ -439,7 +436,7 @@ function progress(project: Project): number {
           <div class="action"><button :disabled="busy || !pig" @click="heart">投递免费爱心</button>
             <button class="secondary" :disabled="!canFeed" @click="feed">{{ feeding ? '小猪进食中…' : '喂养小猪' }}</button>
             <button class="secondary" @click="message='';panel='wardrobe'">小猪衣柜</button></div>
-          <div v-if="userProfile" class="record row"><span class="small muted">{{ userProfile.nickname }} · {{ statusName(userProfile.ageBand) }}</span>
+          <div v-if="userProfile" class="record row"><span class="small muted">{{ userProfile.nickname }} · {{ statusName(userProfile.ageBand) }}<br>小猪编号 <code>{{ userProfile.pigNumber }}</code></span>
             <button class="secondary" :disabled="busy" @click="leave">退出用户账号</button>
           </div>
         </section>

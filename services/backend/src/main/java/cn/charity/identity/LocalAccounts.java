@@ -66,6 +66,10 @@ public class LocalAccounts {
         }
         db.sql("INSERT INTO user_privacy(user_id) VALUES(:id)").param("id",id).update();
         db.sql("INSERT INTO pig(user_id) VALUES(:id)").param("id",id).update();
+        db.sql("""
+            INSERT INTO pig_number(user_id,registered_on)
+            SELECT id,DATE(created_at + INTERVAL 8 HOUR) FROM app_user WHERE id=:id
+            """).param("id",id).update();
         if (!identity.equals("user")) enroll(user,identity,input);
         return user;
     }
