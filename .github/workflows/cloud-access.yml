@@ -8,7 +8,7 @@ on:
       base_url:
         description: Current HTTPS cloud demonstration URL
         required: true
-        default: https://4b5d4146e26c53.app.lhr.life
+        default: https://adipex-geographic-businesses-racks.trycloudflare.com
 permissions:
   contents: read
 jobs:
@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Verify public pages, login, payment and refunds
         env:
-          CHARITY_API_URL: ${{ inputs.base_url || 'https://4b5d4146e26c53.app.lhr.life' }}
+          CHARITY_API_URL: ${{ inputs.base_url || 'https://adipex-geographic-businesses-racks.trycloudflare.com' }}
           CHARITY_CHECK_PAGES: '1'
         run: node scripts/smoke.mjs --love-box-only
+
