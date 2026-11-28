@@ -1,6 +1,7 @@
 package cn.charity.platform;
 
 import cn.charity.donation.ChannelInbox;
+import cn.charity.donation.ChannelWorker;
 import cn.charity.donation.DonationService;
 import cn.charity.donation.MockChannel;
 import cn.charity.home.HomeService;
@@ -32,10 +33,11 @@ public class LocalApi {
     private final ProjectWorkflow workflow;
     private final LocalOperations operations;
     private final LocalAccounts accounts;
+    private final ChannelWorker worker;
 
     public LocalApi(LocalSessions sessions, ProjectQueries projects, DonationService donations,
                     MockChannel channel, HomeService home, JdbcClient db, ProjectWorkflow workflow,
-                    LocalOperations operations, LocalAccounts accounts) {
+                    LocalOperations operations, LocalAccounts accounts, ChannelWorker worker) {
         this.sessions = sessions;
         this.projects = projects;
         this.donations = donations;
@@ -45,6 +47,7 @@ public class LocalApi {
         this.workflow = workflow;
         this.operations = operations;
         this.accounts = accounts;
+        this.worker = worker;
     }
 
     public record SessionInput(String role) {}
@@ -71,35 +74,53 @@ public class LocalApi {
     }
 
     @PostMapping("/api/v1/auth/register")
-    @ResponseStatus(HttpStatus.CREATED)
-    Map<String,UUID> register(@RequestBody LocalAccounts.Registration input,HttpServletRequest request) {
+    ResponseEntity<Map<String,UUID>> register(@RequestBody LocalAccounts.Registration input,HttpServletRequest request) {
         UUID user=accounts.register(input);
-        sessions.user(request,user);
-        return Map.of("userId",user);
+        String role=LocalAccounts.identity(input.identity());
+        if ("org".equals(role)) return ResponseEntity.accepted().body(Map.of("userId",user));
+        sessions.signIn(request,user,accounts.actor(user,role),role,0);
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("userId",user));
     }
 
     @PostMapping("/api/v1/auth/login")
     Map<String,UUID> login(@RequestBody LocalAccounts.Credentials input,HttpServletRequest request) {
-        UUID user=accounts.login(input);
-        sessions.user(request,user);
+        var login=accounts.login(input);
+        UUID user=login.userId();
+        String role=LocalAccounts.identity(input.identity());
+        sessions.signIn(request,user,accounts.actor(user,role),role,login.sessionVersion());
         return Map.of("userId",user);
     }
+
+    @GetMapping("/api/v1/auth/session")
+    Map<String,Object> currentSession(HttpServletRequest request) { return sessions.identity(request); }
 
     @PostMapping("/api/v1/me/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void logoutUser(HttpServletRequest request) {
         var session=request.getSession(false);
-        if (session!=null) session.removeAttribute("demo-user");
+        if (session!=null) session.invalidate();
     }
 
     @PostMapping("/api/v1/me/recovery-code")
     Map<String,String> recoveryCode(HttpServletRequest request) {
-        return Map.of("code",accounts.recoveryCode(sessions.require(request,"user")));
+        return Map.of("code",accounts.recoveryCode(sessions.account(request)));
     }
 
     @PostMapping("/api/v1/auth/recover")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void recover(@RequestBody LocalAccounts.Recovery input) { accounts.recover(input); }
+
+    @PostMapping("/api/v1/admin/users/{id}/recovery-code")
+    Map<String,String> issueRecovery(@PathVariable UUID id,HttpServletRequest request) {
+        UUID staff=sessions.requireCapability(request,"SETTINGS");
+        sessions.account(request);
+        String code=accounts.recoveryCode(id);
+        db.sql("""
+            INSERT INTO audit_log(actor_ref,action_code,target_ref,after_safe)
+            VALUES(:actor,'PASSWORD_RECOVERY_ISSUED',:target,JSON_OBJECT('status','ISSUED'))
+            """).param("actor",staff.toString()).param("target",id.toString()).update();
+        return Map.of("code",code);
+    }
 
     @GetMapping("/api/v1/projects")
     List<ProjectQueries.Project> projects() { return projects.publicProjects(); }
@@ -137,6 +158,21 @@ public class LocalApi {
     @GetMapping("/api/v1/me/timeline")
     List<DonationService.Receipt> timeline(HttpServletRequest request) {
         return donations.timeline(sessions.require(request,"user"));
+    }
+
+    @GetMapping("/api/v1/me/overflow-notes")
+    List<ChannelWorker.OverflowNote> overflowNotes(HttpServletRequest request) {
+        return worker.overflowNotes(sessions.require(request,"user"));
+    }
+
+    @PostMapping("/api/v1/org/projects/{id}/overflow-refund")
+    ChannelWorker.OverflowResult overflowRefund(@PathVariable UUID id, HttpServletRequest request) {
+        return worker.refundOverflow(sessions.organization(request),id);
+    }
+
+    @PostMapping("/api/v1/plaza/dance")
+    LocalOperations.Dance dance(@RequestBody LocalOperations.DanceInput input, HttpServletRequest request) {
+        return operations.dance(sessions.require(request,"user"),input);
     }
 
     @GetMapping("/api/v1/me/pig")
@@ -182,58 +218,58 @@ public class LocalApi {
 
     @GetMapping("/api/v1/org/projects")
     List<ProjectQueries.OrgProject> orgProjects(HttpServletRequest request) {
-        return projects.organizationProjects(sessions.require(request,"org"),LocalSessions.ORG_ID);
+        return projects.organizationProjects(sessions.require(request,"org"),sessions.organization(request));
     }
 
     @GetMapping("/api/v1/org/projects/{id}/dashboard")
     ProjectQueries.OrgProject dashboard(@PathVariable UUID id,HttpServletRequest request) {
-        return projects.organizationProject(sessions.require(request,"org"),LocalSessions.ORG_ID,id);
+        return projects.organizationProject(sessions.require(request,"org"),sessions.organization(request),id);
     }
 
     @GetMapping("/api/v1/org/qualifications")
     List<ProjectWorkflow.Qualification> orgQualifications(HttpServletRequest request) {
         sessions.require(request,"org");
-        return workflow.qualifications(LocalSessions.ORG_ID);
+        return workflow.qualifications(sessions.organization(request));
     }
 
     @PostMapping("/api/v1/org/qualifications")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void submitQualification(@RequestBody ProjectWorkflow.QualificationInput input,HttpServletRequest request) {
-        workflow.submitQualification(sessions.require(request,"org"),LocalSessions.ORG_ID,input);
+        workflow.submitQualification(sessions.require(request,"org"),sessions.organization(request),input);
     }
 
     @PostMapping("/api/v1/org/projects")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String,String> createProject(@RequestBody ProjectWorkflow.Draft input,HttpServletRequest request) {
-        return workflow.save(sessions.require(request,"org"),LocalSessions.ORG_ID,null,input);
+        return workflow.save(sessions.require(request,"org"),sessions.organization(request),null,input);
     }
 
     @GetMapping("/api/v1/org/projects/{id}/draft")
     ProjectWorkflow.Draft draft(@PathVariable UUID id,HttpServletRequest request) {
-        return workflow.draft(sessions.require(request,"org"),LocalSessions.ORG_ID,id);
+        return workflow.draft(sessions.require(request,"org"),sessions.organization(request),id);
     }
 
     @PostMapping("/api/v1/org/projects/{id}/draft")
     Map<String,String> saveDraft(@PathVariable UUID id,@RequestBody ProjectWorkflow.Draft input,HttpServletRequest request) {
-        return workflow.save(sessions.require(request,"org"),LocalSessions.ORG_ID,id,input);
+        return workflow.save(sessions.require(request,"org"),sessions.organization(request),id,input);
     }
 
     @PostMapping("/api/v1/org/projects/{id}/submit")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void submitProject(@PathVariable UUID id,HttpServletRequest request) {
-        workflow.submit(sessions.require(request,"org"),LocalSessions.ORG_ID,id);
+        workflow.submit(sessions.require(request,"org"),sessions.organization(request),id);
     }
 
     @GetMapping("/api/v1/org/project-updates")
     List<ProjectWorkflow.Update> orgProjectUpdates(HttpServletRequest request) {
         sessions.require(request,"org");
-        return workflow.updates(LocalSessions.ORG_ID);
+        return workflow.updates(sessions.organization(request));
     }
 
     @PostMapping("/api/v1/org/projects/{id}/updates")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void submitUpdate(@PathVariable UUID id,@RequestBody ProjectWorkflow.UpdateInput input,HttpServletRequest request) {
-        workflow.submitUpdate(sessions.require(request,"org"),LocalSessions.ORG_ID,id,input);
+        workflow.submitUpdate(sessions.require(request,"org"),sessions.organization(request),id,input);
     }
 
     @GetMapping("/api/v1/admin/qualifications")
@@ -381,8 +417,8 @@ public class LocalApi {
 
     @GetMapping("/api/v1/org/projects/{id}/donors")
     List<LocalOperations.Donor> donors(@PathVariable UUID id,HttpServletRequest request) {
-        projects.organizationProject(sessions.require(request,"org"),LocalSessions.ORG_ID,id);
-        return operations.donors(LocalSessions.ORG_ID,id);
+        projects.organizationProject(sessions.require(request,"org"),sessions.organization(request),id);
+        return operations.donors(sessions.organization(request),id);
     }
 
     @GetMapping("/api/v1/admin/content")

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { riverStations, type RiverObject, type RiverPeer, type RiverStop, type RiverTarget } from './riverStations'
+import { riverStations, type RiverObject, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance } from './riverStations'
 
 const props = defineProps<{
   stop: RiverStop
@@ -12,6 +12,7 @@ const props = defineProps<{
   effect?: { kind: 'WISH' | 'LAMP'; isPublic: boolean }
   peers?: RiverPeer[]
   outfit?: string
+  dance?: SceneDance
 }>()
 const emit = defineEmits<{ open: [target: RiverTarget]; feed: [] }>()
 const canvasHost = ref<HTMLDivElement>()
@@ -88,6 +89,7 @@ watch(() => props.projects, items => world?.projects(items ?? []))
 watch(() => props.lanterns, items => world?.lanterns(items ?? []))
 watch(() => props.peers, items => world?.peers(items ?? []))
 watch(() => props.outfit, outfit => world?.wear(outfit))
+watch(() => props.dance, dance => world?.dance(dance))
 defineExpose({
   location: () => world?.location(),
   nearby: (id:string) => world?.nearby(id) ?? false,
@@ -129,6 +131,7 @@ onMounted(async () => {
     world.lanterns(props.lanterns ?? [])
     world.peers(props.peers ?? [])
     world.wear(props.outfit)
+    world.dance(props.dance)
     if (props.stop !== 'home') world.visit(props.stop)
     document.addEventListener('visibilitychange', updateMotion)
     window.addEventListener('blur', releaseControl)

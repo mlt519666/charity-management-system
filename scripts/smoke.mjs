@@ -358,7 +358,7 @@ await post(guest,'/auth/recover',422,reset)
 await post(guest,'/auth/login',401,credentials)
 credentials.password=reset.password
 await post(newUser,'/me/logout',204)
-await newUser(prefix+'/me/privacy',403)
+await newUser(prefix+'/me/privacy',401)
 await post(newUser,'/auth/login',200,credentials)
 await newUser(prefix+'/me/privacy',200)
 const closet='/me/pig/wardrobe'
@@ -381,6 +381,84 @@ assert.equal((await newUser(prefix+closet,200)).worn,'cape-mint')
 assert.ok(!(await user(prefix+closet,200)).owned.includes('cape-mint'))
 await post(admin,'/admin/growth-rules',204,{pointsPerFeed:10})
 assert.ok((await auditor(prefix+'/admin/audit',200)).some(row=>row.actionCode==='PROJECT_PUBLISHED' && row.targetRef===draftId))
+
+const enrolledOrg=client()
+const basic={nickname:'验收账号',ageBand:'ADULT',accepted:true,password:randomUUID()}
+const orgSignup={...basic,identity:'org',account:'org-'+marker,organization:'验收机构 '+marker,
+  creditCode:randomUUID().replaceAll('-','').slice(0,18).toUpperCase(),
+  evidenceRef:'ORG-'+marker,validTo:new Date(Date.now()+180*86400000).toISOString().slice(0,10)}
+await post(enrolledOrg,'/auth/register',202,orgSignup)
+assert.equal((await enrolledOrg(prefix+'/auth/session',200)).role,'guest')
+await post(enrolledOrg,'/auth/login',403,orgSignup)
+await post(enrolledOrg,'/auth/login',403,{...orgSignup,identity:'user'})
+const pending = (await reviewer(prefix+'/admin/qualifications',200)).find(row=>row.evidenceRef===orgSignup.evidenceRef)
+assert.ok(pending)
+await post(reviewer,'/admin/qualifications/'+pending.id+'/review',204,{decision:'REJECT',note:'请修正材料'})
+orgSignup.evidenceRef += '-REVISED'
+await post(enrolledOrg,'/auth/register',202,orgSignup)
+const revised = (await reviewer(prefix+'/admin/qualifications',200)).find(row=>row.evidenceRef===orgSignup.evidenceRef)
+assert.ok(revised)
+await post(reviewer,'/admin/qualifications/'+revised.id+'/review',204,{decision:'APPROVE',note:''})
+await post(enrolledOrg,'/auth/login',200,orgSignup)
+assert.equal((await enrolledOrg(prefix+'/auth/session',200)).role,'org')
+assert.deepEqual(await enrolledOrg(prefix+'/org/projects',200),[])
+await post(enrolledOrg,'/org/projects/'+loveBox.id+'/overflow-refund',404)
+
+const staff=client()
+const staffSignup={...basic,identity:'admin',account:'staff-'+marker,staffCode:'wrong-code'}
+await post(staff,'/auth/register',422,staffSignup)
+await post(admin,'/admin/users/'+registered.userId+'/recovery-code',403)
+if (process.env.CHARITY_STAFF_TEST_CODE) {
+  staffSignup.staffCode=process.env.CHARITY_STAFF_TEST_CODE
+  await post(staff,'/auth/register',201,staffSignup)
+  assert.equal((await staff(prefix+'/admin/access',200)).role,'SYSTEM_ADMIN')
+  await post(guest,'/auth/register',422,{...staffSignup,account:'reuse-'+marker})
+  await post(guest,'/auth/login',403,{...staffSignup,identity:'user'})
+  const issued=await post(staff,'/admin/users/'+registered.userId+'/recovery-code',200)
+  await post(guest,'/auth/recover',204,{account:credentials.account,code:issued.code,password:'New8passAgain'})
+  await newUser(prefix+'/me/privacy',401)
+  await post(newUser,'/auth/login',200,{...credentials,password:'New8passAgain'})
+  assert.ok((await staff(prefix+'/admin/audit',200)).some(row=>row.actionCode==='PASSWORD_RECOVERY_ISSUED' && row.targetRef===registered.userId))
+}
+
+await post(user,'/auth/register',201,{...basic,account:'adult-'+marker})
+async function paymentFor(request, amount) {
+  const consent=await post(request,'/me/consents',201)
+  const {handoffId}=await post(request,'/projects/'+loveBox.id+'/channel-handoffs',201,consent,randomUUID())
+  await post(request,'/demo/channel/handoffs/'+handoffId+'/payment',202,{amountFen:String(amount)},randomUUID())
+  return (await eventually(()=>processUnit(request,handoffId),row=>row.status==='CONFIRMED')).donation.id
+}
+const orgLove='/org/projects/'+loveBox.id
+const snapshot=await org(prefix+orgLove+'/dashboard',200)
+const early=await paymentFor(user,BigInt(snapshot.targetFen)-BigInt(snapshot.netFen)-300n)
+const late=await paymentFor(newUser,700)
+assert.deepEqual(await post(org,orgLove+'/overflow-refund',200),{refundedFen:'400',count:1})
+assert.deepEqual(await post(org,orgLove+'/overflow-refund',200),{refundedFen:'0',count:0})
+const ledger=await finance(prefix+'/admin/ledger',200)
+assert.equal(ledger.find(row=>row.id===early).refundedFen,'0')
+assert.equal(ledger.find(row=>row.id===late).refundedFen,'400')
+assert.equal((await org(prefix+orgLove+'/dashboard',200)).netFen,snapshot.targetFen)
+const notes=await newUser(prefix+'/me/overflow-notes',200)
+assert.equal(notes[0].refundFen,'400')
+assert.equal(notes[0].projectTitle,'爱心箱')
+assert.ok(notes[0].organization && notes[0].issuedAt)
+assert.deepEqual(await user(prefix+'/me/overflow-notes',200),[])
+
+const position={distance:13,offset:7}
+for(const request of [user,newUser,other]) {
+  const profile=await request(prefix+'/me/privacy',200)
+  await request(prefix+'/me/privacy',200,{method:'PUT',body:{...profile,plazaVisible:true,interactionAllowed:true}})
+  await post(request,'/plaza/enter',200,position)
+}
+const dance=await post(user,'/plaza/dance',200,{})
+assert.equal(dance.members.length,1)
+assert.equal((await post(other,'/plaza/enter',200,position)).dance.id,dance.id)
+await post(newUser,'/plaza/dance',200,{id:dance.id})
+assert.equal((await post(other,'/plaza/dance',200,{id:dance.id})).members.length,3)
+assert.equal((await post(user,'/plaza/enter',200,position)).dance.members.length,3)
+await post(other,'/plaza/enter',200,{...position,distance:200})
+await post(other,'/plaza/dance',200,{id:dance.id})
+
 await post(user, '/auth/logout', 204)
 await user(prefix + '/me/timeline', 401)
-console.log('PASS: donation, refunds, tickets, reconciliation, project workflow, privacy, moderation, support, signup, role checks, feeding and wardrobe.')
+console.log('PASS: donation, refunds, tickets, reconciliation, project workflow, privacy, moderation, support, signup, staff access, feeding, wardrobe, overflow and multiplayer dance.')

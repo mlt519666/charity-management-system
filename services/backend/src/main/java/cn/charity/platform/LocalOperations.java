@@ -143,7 +143,72 @@ public class LocalOperations {
             WHERE p.user_id<>:id AND p.last_seen>NOW(6)-INTERVAL 15 SECOND AND ABS(p.river_distance-:distance)<=32
             ORDER BY ABS(p.river_distance-:distance),p.user_id LIMIT 16
             """).param("id",actor).param("distance",distance).query(RiverPeer.class).list();
-        return Map.of("online",online(),"peers",peers);
+        var dance = profile.interactionAllowed() ? nearbyDance(actor) : null;
+        return dance == null ? Map.of("online",online(),"peers",peers)
+            : Map.of("online",online(),"peers",peers,"dance",dance);
+    }
+
+    public record DanceInput(UUID id) {}
+    public record Dance(String id,String leaderId,String nickname,long remainingMs,List<String> members) {}
+    record DanceRow(String id,String leaderId,String nickname,long remainingMs) {}
+    private static final String DANCE = """
+        SELECT d.id,d.leader_id,u.nickname,TIMESTAMPDIFF(MICROSECOND,NOW(6),d.ends_at) DIV 1000 remaining_ms
+        FROM river_dance d JOIN app_user u ON u.id=d.leader_id AND u.status='ACTIVE'
+        JOIN user_privacy q ON q.user_id=d.leader_id AND q.plaza_visible AND q.interaction_allowed
+        JOIN plaza_presence leader ON leader.user_id=d.leader_id
+        JOIN plaza_presence own ON own.user_id=:user
+        WHERE d.ends_at>NOW(6) AND leader.last_seen>NOW(6)-INTERVAL 15 SECOND
+          AND own.last_seen>NOW(6)-INTERVAL 15 SECOND
+        """;
+    private static final String DANCE_DISTANCE =
+        " AND POW(leader.river_distance-own.river_distance,2)+POW(leader.bank_offset-own.bank_offset,2)<=64";
+
+    private Dance nearbyDance(String actor) {
+        return db.sql(DANCE + """
+              AND (EXISTS(SELECT 1 FROM river_dance_member m WHERE m.dance_id=d.id AND m.user_id=:user)
+                OR POW(leader.river_distance-own.river_distance,2)+POW(leader.bank_offset-own.bank_offset,2)<=64)
+            ORDER BY EXISTS(SELECT 1 FROM river_dance_member m WHERE m.dance_id=d.id AND m.user_id=:user) DESC,
+                     d.starts_at,d.id LIMIT 1
+            """).param("user",actor).query(DanceRow.class).optional().map(this::danceView).orElse(null);
+    }
+
+    @Transactional
+    public Dance dance(UUID user,DanceInput input) {
+        String actor=user.toString();
+        active(user);
+        db.sql("SELECT user_id FROM plaza_presence WHERE user_id=:id FOR UPDATE")
+            .param("id",actor).query(String.class).optional()
+            .orElseThrow(()->ApiException.conflict("DANCE_LOCATION","请先进入河岸"));
+        var profile=privacy(user);
+        if (!profile.plazaVisible() || !profile.interactionAllowed())
+            throw ApiException.conflict("DANCE_PRIVACY","请先开启广场在线和互动");
+        Dance current=nearbyDance(actor);
+        if (current!=null && current.members().contains(actor)) return current;
+        String id;
+        if (input.id()==null) {
+            id=UUID.randomUUID().toString();
+            db.sql("""
+                INSERT INTO river_dance(id,leader_id,starts_at,ends_at)
+                VALUES(:id,:user,NOW(6),NOW(6)+INTERVAL 10 SECOND)
+                """).param("id",id).param("user",actor).update();
+        } else {
+            id=input.id().toString();
+        }
+        var row = db.sql(DANCE + " AND d.id=:id " + DANCE_DISTANCE + " FOR UPDATE OF d")
+            .param("id",id).param("user",actor).query(DanceRow.class).optional()
+            .orElseThrow(()->ApiException.conflict("DANCE_AWAY","共舞已结束或发起者走远了"));
+        db.sql("INSERT INTO river_dance_member(dance_id,user_id) VALUES(:id,:user)")
+            .param("id",id).param("user",actor).update();
+        return danceView(row);
+    }
+
+    private Dance danceView(DanceRow row) {
+        var members=db.sql("""
+            SELECT m.user_id FROM river_dance_member m JOIN app_user u ON u.id=m.user_id AND u.status='ACTIVE'
+            JOIN user_privacy p ON p.user_id=m.user_id AND p.plaza_visible AND p.interaction_allowed
+            WHERE m.dance_id=:id ORDER BY m.user_id
+            """).param("id",row.id()).query(String.class).list();
+        return new Dance(row.id(),row.leaderId(),row.nickname(),row.remainingMs(),members);
     }
 
     public record RiverInput(double distance,double offset,UUID target,String gesture) {}

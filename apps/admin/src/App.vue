@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RoleGuide from '../../shared/RoleGuide.vue'
+import {signOut} from '../../shared/sessionGate'
 import BrushTitle from '../../shared/BrushTitle.vue'
 import WorkbenchSky from '../../shared/WorkbenchSky.vue'
 import '../../shared/workbench.css'
@@ -9,6 +10,15 @@ import type { AuditRow, ChannelEvent, Counts, DonationTicket, GrowthRule, Ledger
 import ReviewActions from './ReviewActions.vue'
 import type { LanternComment } from '../../shared/api'
 const lanternComments=ref<LanternComment[]>([])
+const props=defineProps<{allowSwitch:boolean;registered:boolean}>()
+const recovery=ref<{account:string;code:string}>()
+function issueRecovery(id:string,account:string){
+  return run(async()=>{
+    recovery.value=undefined
+    const response=await post<{code:string}>('/admin/users/'+id+'/recovery-code')
+    recovery.value={account,code:response.code}
+  })
+}
 
 const sections = [
   ['overview','工作台','OVERVIEW'], ['projects','项目与机构','PROJECT'], ['finance','财务与票据','FINANCE'],
@@ -139,16 +149,19 @@ function assumeRole() {
     await refresh()
   })
 }
-onMounted(assumeRole)
+onMounted(()=>run(async()=>{
+  access.value=await api<PlatformAccess>('/admin/access')
+  await refresh()
+}))
 </script>
 
 <template>
   <div class="shell star-workbench">
     <WorkbenchSky />
-    <header><strong class="brand">平台工作台 · 本地演示</strong><RoleGuide role="admin" /><a :href="userUrl">用户端</a></header>
+    <header><strong class="brand">平台工作台 · 本地演示</strong><RoleGuide role="admin" /><button class="secondary" @click="signOut">退出登录</button></header>
     <main>
       <section class="hero"><BrushTitle title="LINK公益平台管理" />
-        <form class="horizontal short-form" @submit.prevent="assumeRole">
+        <form v-if="props.allowSwitch" class="horizontal short-form" @submit.prevent="assumeRole">
           <label class="field">演示身份<select v-model="demoRole"><option value="admin">系统管理员</option><option value="reviewer">运营审核</option><option value="finance">财务</option><option value="auditor">审计只读</option></select></label>
           <button class="secondary" :disabled="loading">切换身份</button>
         </form>
@@ -281,9 +294,16 @@ onMounted(assumeRole)
           </form>
         </section>
         <section class="card"><h2>用户与猪猪</h2>
+          <div v-if="recovery" class="record" role="status">
+            <strong>{{ recovery.account }} 的一次性恢复码</strong>
+            <p><code>{{ recovery.code }}</code></p>
+            <p>请通过已核验的私密渠道交给账号本人。</p>
+            <button class="secondary" @click="recovery=undefined">关闭</button>
+          </div>
           <div v-for="user in users" :key="user.id" class="record row">
             <span>{{ user.nickname }} · {{ statusName(user.ageBand) }} · {{ user.points }} 点 · {{ statusName(user.status) }}<br>
               <small>账号 {{ user.accountName || '演示身份' }} · ID {{ user.id }}</small></span>
+            <button v-if="props.registered && user.accountName" class="secondary" :disabled="loading" @click="issueRecovery(user.id,user.accountName)">发起密码重置</button>
             <button class="secondary" :disabled="loading" @click="mutate('/admin/users/' + user.id + '/state',{status:user.status === 'ACTIVE' ? 'RESTRICTED' : 'ACTIVE'})">{{ user.status === 'ACTIVE' ? '冻结' : '解冻' }}</button>
           </div>
         </section>

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -26,9 +26,13 @@ jobs:
         run: docker compose up --build -d --wait --wait-timeout 150
       - name: Verify webpages and business workflows
         run: |
+          export CHARITY_STAFF_TEST_CODE=$(openssl rand -hex 24)
+          echo "::add-mask::$CHARITY_STAFF_TEST_CODE"
+          printf "INSERT INTO local_staff_enrollment(code_hash,role_code,expires_at) VALUES(UNHEX(SHA2('%s',256)),'SYSTEM_ADMIN',NOW(6)+INTERVAL 1 HOUR);\n" "$CHARITY_STAFF_TEST_CODE" |
+            docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"'
           docker run --rm --network host \
             -v "$PWD:/workspace:ro" -w /workspace \
-            -e CHARITY_API_URL=http://127.0.0.1:8088 -e CHARITY_CHECK_PAGES=1 \
+            -e CHARITY_API_URL=http://127.0.0.1:8088 -e CHARITY_CHECK_PAGES=1 -e CHARITY_STAFF_TEST_CODE \
             node:24-bookworm-slim node scripts/smoke.mjs
       - name: Verify the second host binding and return to loopback
         env:
@@ -64,9 +68,12 @@ jobs:
           (async()=>{
             const browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
             const page=await browser.newPage({viewport:{width:1280,height:900}});
-            for(const [name,path] of [['user','/'],['organization','/org/'],['admin','/admin/']]){
+            for(const [name,path,role] of [['user','/','user'],['organization','/org/','org'],['admin','/admin/','admin']]){
+              const session=await page.request.post('http://127.0.0.1:8088/api/v1/demo/session',{data:{role}});
+              if(!session.ok()) throw Error('Demo login failed: '+role);
               await page.goto('http://127.0.0.1:8088'+path);
-              await page.locator('canvas').first().waitFor();
+              await page.getByRole('button',{name:'开始使用'}).click();
+              await page.locator('canvas').first().waitFor({state:'attached'});
               await page.waitForTimeout(1800);
               await page.screenshot({path:process.env.GITHUB_WORKSPACE+'/dist-release/'+name+'.png'});
             }

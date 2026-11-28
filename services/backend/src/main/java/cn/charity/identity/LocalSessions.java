@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -20,7 +21,11 @@ public class LocalSessions {
     public static final UUID ORG_STAFF = UUID.fromString("40000000-0000-4000-8000-000000000001");
     public static final UUID ADMIN_STAFF = UUID.fromString("40000000-0000-4000-8000-000000000002");
     private final JdbcClient db;
-    public LocalSessions(JdbcClient db) { this.db=db; }
+    private final boolean demoEnabled;
+    public LocalSessions(JdbcClient db,@Value("${charity.demo.enabled:true}") boolean demoEnabled) {
+        this.db=db;
+        this.demoEnabled=demoEnabled;
+    }
 
     public record Access(UUID actorId, String role, Set<String> capabilities) {}
     public record Staff(String id, String name, String role) {}
@@ -33,8 +38,11 @@ public class LocalSessions {
     );
 
     public Map<String, String> enter(String role, HttpServletRequest request) {
+        if (!demoEnabled) throw ApiException.missing();
         HttpSession session = request.getSession();
         request.changeSessionId();
+        session.removeAttribute("account-user");
+        for (String identity : List.of("user","org","admin")) session.removeAttribute("demo-"+identity);
         switch (role == null ? "" : role) {
             case "user", "other-user" -> session.setAttribute("demo-user", UUID.fromString(
                 role.equals("user") ? "10000000-0000-4000-8000-000000000001"
@@ -49,10 +57,54 @@ public class LocalSessions {
         return Map.of("role", role);
     }
 
-    public void user(HttpServletRequest request,UUID user) {
+    public void signIn(HttpServletRequest request,UUID user,UUID actor,String role,long version) {
+        var previous=request.getSession(false);
+        if(previous!=null) previous.invalidate();
         HttpSession session=request.getSession();
-        request.changeSessionId();
-        session.setAttribute("demo-user",user);
+        session.setAttribute("demo-"+role,actor);
+        session.setAttribute("account-user",user);
+        session.setAttribute("account-version",version);
+    }
+
+    private boolean current(HttpSession session) {
+        if (!(session.getAttribute("account-user") instanceof UUID account)) return demoEnabled;
+        boolean valid=db.sql("""
+            SELECT EXISTS(SELECT 1 FROM local_account a JOIN app_user u ON u.id=a.user_id
+            WHERE a.user_id=:id AND a.session_version=:version AND u.status='ACTIVE')
+            """).param("id",account.toString()).param("version",session.getAttribute("account-version"))
+            .query(Boolean.class).single();
+        if (!valid) session.invalidate();
+        return valid;
+    }
+
+    public Map<String,Object> identity(HttpServletRequest request) {
+        var session=request.getSession(false);
+        if(session!=null && current(session)) {
+            for(String role:List.of("admin","org","user")) {
+                if(session.getAttribute("demo-"+role) instanceof UUID id) {
+                    if ("admin".equals(role)) access(id);
+                    if ("org".equals(role)) organization(request);
+                    return Map.of("role",role,"demoEnabled",demoEnabled,"registered",session.getAttribute("account-user")!=null);
+                }
+            }
+        }
+        return Map.of("role","guest","demoEnabled",demoEnabled,"registered",false);
+    }
+
+    public UUID organization(HttpServletRequest request) {
+        UUID actor=require(request,"org");
+        return db.sql("""
+            SELECT m.org_id FROM org_member m JOIN staff_identity s ON s.id=m.staff_id
+            JOIN organization o ON o.id=m.org_id AND o.status='VERIFIED'
+            WHERE m.staff_id=:actor AND m.status='ACTIVE' AND s.status='ACTIVE' ORDER BY m.org_id LIMIT 1
+            """).param("actor",actor.toString()).query(UUID.class).optional()
+            .orElseThrow(()->new ApiException(HttpStatus.FORBIDDEN,"ROLE_REQUIRED","机构账号无可用成员资格"));
+    }
+
+    public UUID account(HttpServletRequest request) {
+        var session=request.getSession(false);
+        if(session!=null && current(session) && session.getAttribute("account-user") instanceof UUID id)return id;
+        throw new ApiException(HttpStatus.FORBIDDEN,"ACCOUNT_REQUIRED","请先用已注册的账号登录");
     }
 
     public Access access(HttpServletRequest request) {
@@ -85,7 +137,7 @@ public class LocalSessions {
 
     @Transactional
     public void changeRole(UUID actor,UUID staff,String role) {
-        if (staff.equals(ADMIN_STAFF) || !List.of("AUDITOR","FINANCE","REVIEWER").contains(role==null?"":role)) {
+        if ("SYSTEM_ADMIN".equals(access(staff).role()) || !List.of("AUDITOR","FINANCE","REVIEWER").contains(role==null?"":role)) {
             throw ApiException.invalid("ROLE_INVALID","管理员角色固定，请为其他岗位选择审核、财务或审计");
         }
         if (db.sql("UPDATE platform_role_assignment SET role_code=:role WHERE staff_id=:id")
@@ -98,8 +150,8 @@ public class LocalSessions {
 
     public UUID require(HttpServletRequest request, String role) {
         HttpSession session = request.getSession(false);
-        if (session == null) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED", "请先进入本地演示");
+        if (session == null || !current(session)) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED", "请先登录");
         }
         Object actor = session.getAttribute("demo-" + role);
         if (!(actor instanceof UUID id)) {

@@ -25,6 +25,7 @@ services:
       CHARITY_DB_USER: charity
       CHARITY_DB_PASSWORD: ${CHARITY_DB_PASSWORD:-charity_local}
       CHARITY_MOCK_SIGNING_KEY: ${CHARITY_MOCK_SIGNING_KEY:-local-demo-channel-key-v1}
+      CHARITY_DEMO_ENABLED: ${CHARITY_DEMO_ENABLED:-true}
     ports:
       - "127.0.0.1:${CHARITY_PORT:-8088}:8080"
     depends_on:

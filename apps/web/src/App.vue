@@ -5,14 +5,14 @@ import { ApiError, api, chinaDateTime, errorMessage, money, post, statusName } f
 import type { Handoff, Pig, Plaza, PlazaPost, Privacy, Project, Receipt } from '../../shared/api'
 import ProjectDisclosure from './ProjectDisclosure.vue'
 import Community from './Community.vue'
-import LocalLogin from './LocalLogin.vue'
 import RiverHero from './RiverHero.vue'
 import PigPortrait from './PigPortrait.vue'
-import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, type RiverPeer, type RiverStop, type RiverTarget, type Wardrobe } from './riverStations'
+import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, type RiverDance, type SceneDance, type RiverPeer, type RiverStop, type RiverTarget, type Wardrobe } from './riverStations'
 import './game.css'
 
 const projects = ref<Project[]>([])
 const timeline = ref<Receipt[]>([])
+const overflowNotes = ref<{id:string;projectTitle:string;organization:string;refundFen:string;issuedAt:string}[]>([])
 const pig = ref<Pig>()
 const consentedProject = ref('')
 const projectFilter = ref('')
@@ -73,6 +73,54 @@ const mayGreet = computed(() => closeToPeer.value && Boolean(selectedPeer.value?
 let presenceTimer:number|undefined
 let locationTimer:number|undefined
 let pinging=false
+const dance = ref<SceneDance>()
+const danceAllowed = computed(()=>signedIn.value && userProfile.value?.plazaVisible && userProfile.value?.interactionAllowed)
+const inDance = computed(()=>Boolean(dance.value?.members.includes(dance.value.selfId)))
+let audio:AudioContext|undefined
+let danceTimer:number|undefined
+
+function receiveDance(current?:RiverDance) {
+  if (!current || !userProfile.value) return
+  dance.value = {...current,selfId:userProfile.value.id,ends:performance.now()+current.remainingMs}
+  window.clearTimeout(danceTimer)
+  danceTimer = window.setTimeout(()=>{dance.value=undefined},current.remainingMs)
+}
+
+function playBeat(remaining:number) {
+  const context=audio
+  if (!context || context.state!=='running') return
+  const end=context.currentTime+remaining/1000
+  const phase=10-remaining/1000
+  const first=Math.ceil(phase*2)
+  for (let beat=first, start=context.currentTime+first/2-phase; start<end; beat++,start+=.5) {
+    const note=context.createOscillator(), gain=context.createGain()
+    note.type=beat%2===0?'sine':'triangle'
+    note.frequency.setValueAtTime([130.81,164.81,196,220][beat%4]!,start)
+    gain.gain.setValueAtTime(.001,start)
+    gain.gain.exponentialRampToValueAtTime(.12,start+.025)
+    gain.gain.exponentialRampToValueAtTime(.001,start+.24)
+    note.connect(gain).connect(context.destination)
+    note.start(start)
+    note.stop(start+.25)
+  }
+}
+
+function startDance() {
+  if (!danceAllowed.value || inDance.value) return
+  try {
+    audio ??= new AudioContext()
+    void audio.resume().catch(()=>{})
+  } catch { /* The scene works without audio when the browser lacks Web Audio. */ }
+  return run(async()=>{
+    const where=river.value?.location()
+    if (!where) throw new Error('请先开启 3D 场景')
+    await post('/plaza/enter',where)
+    const current=await post<RiverDance>('/plaza/dance',{id:dance.value?.id})
+    receiveDance(current)
+    playBeat(current.remainingMs)
+    panel.value=undefined
+  })
+}
 const chosenProject = ref('')
 const chosenLantern = ref('')
 const publicPosts = ref<PlazaPost[]>([])
@@ -105,12 +153,14 @@ async function run(action: () => Promise<void>) {
   finally { busy.value = false }
 }
 async function refresh() {
-  const [nextProjects, nextPig, nextTimeline] = await Promise.all([
+  const [nextProjects, nextPig, nextTimeline, notes] = await Promise.all([
     api<Project[]>('/projects'), api<Pig>('/me/pig'), api<Receipt[]>('/me/timeline'),
+    api<typeof overflowNotes.value>('/me/overflow-notes'),
   ])
   projects.value = nextProjects
   pig.value = nextPig
   timeline.value = nextTimeline
+  overflowNotes.value = notes
 }
 async function enter() {
   userProfile.value = await api<Privacy>('/me/privacy')
@@ -163,10 +213,13 @@ async function updatePresence(gesture?:RiverPeer['gesture']) {
   const profile=userProfile.value, target=peerId.value
   if (!gesture) pinging=true
   try {
-    const result=await post<{peers:RiverPeer[]}>('/plaza/enter',{
+    const result=await post<{peers:RiverPeer[];dance?:RiverDance}>('/plaza/enter',{
       ...location,...(gesture?{target,gesture}:{}),
     })
-    if (signedIn.value && userProfile.value===profile) peers.value=result.peers
+    if (signedIn.value && userProfile.value===profile) {
+      peers.value=result.peers
+      if (result.dance) receiveDance(result.dance)
+    }
     if (gesture) {
       river.value?.perform(gesture,target)
       reportGesture(gesture==='HOP'?'一起跳了一下！':'小猪碰了碰鼻尖。')
@@ -184,6 +237,7 @@ function reportGesture(text:string) {
 }
 function syncPrivacy(profile:Privacy) {
   userProfile.value=profile
+  if (!profile.plazaVisible || !profile.interactionAllowed) dance.value=undefined
   if (!profile.plazaVisible) peers.value=[]
   else void updatePresence()
 }
@@ -212,11 +266,14 @@ onUnmounted(() => {
   window.clearInterval(locationTimer)
   window.removeEventListener('hashchange', syncStop)
   window.clearTimeout(mealTimer)
+  window.clearTimeout(danceTimer)
+  void audio?.close()
 })
 function leave() {
   return run(async () => {
     if (userProfile.value?.plazaVisible) await post('/plaza/leave')
     await post('/me/logout')
+    location.assign('/?identity=user')
     signedIn.value = false
     contacts.value=[]
     interactions.value=[]
@@ -286,7 +343,7 @@ function progress(project: Project): number {
     </nav>
     <div class="river-layout river-explore">
       <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="scenePeers" :outfit="wardrobe?.worn"
-        :effect="effect" @open="open" @feed="feed" />
+        :effect="effect" :dance="dance" @open="open" @feed="feed" />
       <main :class="{ 'river-sheet-open': panel }">
         <div v-if="!panel" class="river-guide">
           <strong>{{ currentStation.landmark }}</strong>
@@ -301,6 +358,9 @@ function progress(project: Project): number {
         <p v-if="message && panel" class="notice" role="status">{{ message }}</p>
         <div v-if="!panel" class="river-guide river-companions">
           <button class="secondary" type="button" @click="message=''; panel='nearby'">附近小猪</button>
+          <button v-if="danceAllowed" class="secondary" type="button" :disabled="busy || inDance" @click="startDance">
+            {{ inDance?'正在共舞':dance?'加入'+dance.nickname+'的共舞':'发起共舞' }}
+          </button>
         </div>
         <section v-if="panel === 'nearby'" class="card">
           <h2>附近小猪</h2>
@@ -361,7 +421,7 @@ function progress(project: Project): number {
             <button v-if="wardrobe.worn" class="secondary" :disabled="busy" @click="changeOutfit('WEAR','')">恢复粉皮</button>
           </div>
         </section>
-        <LocalLogin v-if="panel === 'login' && !signedIn" @entered="run(enter)" />
+        <a v-if="panel === 'login' && !signedIn" class="card" href="/?identity=user">返回三端登录</a>
         <section v-if="panel === 'home'" id="home" class="card tint" aria-label="小猪家园">
           <div class="eyebrow">薄荷码头</div>
           <h2>小猪家园</h2>
@@ -440,6 +500,11 @@ function progress(project: Project): number {
             <div><span>净额 {{ money(record.netFen) }}</span> · <a :href="'/channel?handoff=' + record.handoffId">查看渠道记录</a></div>
           </li>
         </ul>
+        <article v-for="note in overflowNotes" :key="note.id" class="entry">
+          <h3>感谢信 · {{ note.projectTitle }}</h3>
+          <p>谢谢你的支持！项目已达到募集目标，本次已退回超募部分 {{ money(note.refundFen) }}。</p>
+          <p class="small muted">{{ note.organization }} · {{ chinaDateTime(note.issuedAt) }}</p>
+        </article>
       </section>
       <Community :signed-in="signedIn" :panel="panel" :projects="projects" :timeline="timeline"
         :public-posts="publicPosts" :lantern-id="chosenLantern"

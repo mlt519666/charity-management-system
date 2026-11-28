@@ -1,6 +1,9 @@
 package cn.charity.donation;
 
+import cn.charity.platform.ApiException;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +33,61 @@ public class ChannelWorker {
     record Link(UUID userId, UUID channelProjectId, String projectId, OffsetDateTime expiresAt, boolean syncAllowed, String ageBand) {}
     record Paid(UUID id, long paidFen, long refundedFen) {}
     record Funding(Long unitFen, long targetFen, boolean acceptsPayment) {}
+    record OverflowProject(String title, String organization, long targetFen) {}
+    public record OverflowResult(String refundedFen, int count) {}
+    public record OverflowNote(String id, String projectTitle, String organization, String refundFen, OffsetDateTime issuedAt) {}
+
+    public OverflowResult refundOverflow(UUID organization, UUID project) {
+        return tx.execute(status -> {
+            String id = project.toString();
+            var funding = db.sql("""
+                SELECT v.title,o.name organization,v.target_fen FROM project p
+                JOIN organization o ON o.id=p.org_id
+                JOIN project_version v ON v.project_id=p.id AND v.revision=p.published_revision
+                WHERE p.id=:id AND p.org_id=:org FOR UPDATE OF p
+                """).param("id",id).param("org",organization.toString())
+                .query(OverflowProject.class).optional().orElseThrow(ApiException::missing);
+            long excess = Math.max(0, netRaised(id) - funding.targetFen());
+            long remaining = excess;
+            int count = 0;
+            var candidates = db.sql("""
+                SELECT d.id,d.paid_fen,d.refunded_fen
+                FROM donation d JOIN channel_project c ON c.id=d.channel_project_id
+                WHERE c.project_id=:id AND d.channel_code='MOCK' AND d.paid_fen>d.refunded_fen
+                ORDER BY d.paid_at DESC,d.id DESC FOR UPDATE OF d
+                """).param("id",id);
+            for (Paid paid : excess == 0 ? List.<Paid>of() : candidates.query(Paid.class).list()) {
+                long amount = Math.min(remaining, paid.paidFen() - paid.refundedFen());
+                UUID eventId = UUID.randomUUID();
+                String ref = "overflow-" + eventId;
+                var when = OffsetDateTime.now(ZoneOffset.UTC);
+                db.sql("""
+                    INSERT INTO channel_event(id,channel_code,event_ref,body_hash,payload,status,received_at)
+                    VALUES(:event,'MOCK',:ref,UNHEX(SHA2(:ref,256)),
+                        JSON_OBJECT('kind','REFUND','reason','OVERFLOW','donationId',:donation,'amount',:amount),'APPLIED',:when)
+                    """).param("event",eventId.toString()).param("ref",ref).param("donation",paid.id().toString())
+                    .param("amount",amount).param("when",when.toLocalDateTime()).update();
+                recordRefund(eventId,paid.id(),ref,amount,when);
+                db.sql("""
+                    INSERT INTO overflow_receipt(event_id,donation_id,refund_fen,project_title,organization,issued_at)
+                    VALUES(:event,:donation,:amount,:title,:org,:when)
+                    """).param("event",eventId.toString()).param("donation",paid.id().toString()).param("amount",amount)
+                    .param("title",funding.title()).param("org",funding.organization()).param("when",when.toLocalDateTime()).update();
+                count++;
+                remaining -= amount;
+                if (remaining == 0) break;
+            }
+            return new OverflowResult(Long.toString(excess - remaining),count);
+        });
+    }
+
+    public List<OverflowNote> overflowNotes(UUID user) {
+        return db.sql("""
+            SELECT r.event_id id,r.project_title,r.organization,r.refund_fen,r.issued_at
+            FROM overflow_receipt r JOIN donation d ON d.id=r.donation_id
+            WHERE d.user_id=:user ORDER BY r.issued_at DESC,r.event_id DESC LIMIT 100
+            """).param("user",user.toString()).query(OverflowNote.class).list();
+    }
 
     @Scheduled(fixedDelay = 350)
     public void drain() {
@@ -105,7 +163,7 @@ public class ChannelWorker {
                 """).param("id",donation.toString()).param("channel",link.channelProjectId().toString()).param("ref",event.eventRef())
                 .param("handoff",event.handoffId().toString()).param("user",link.userId().toString()).param("amount",amount)
                 .param("received",receivedAt.toLocalDateTime()).update();
-            addEntry(job,donation,"PAY",amount,receivedAt);
+            addEntry(job.dedupeKey(),donation,"PAY",amount,receivedAt);
             if (link.syncAllowed()) {
                 db.sql("""
                     INSERT INTO donation_memory (donation_id,user_id,occurred_at)
@@ -117,32 +175,39 @@ public class ChannelWorker {
         if (payment.isEmpty()) return "WAIT_DEP";
         Paid paid = payment.get();
         if (amount > paid.paidFen() - paid.refundedFen()) return "CONFLICT";
-        db.sql("""
-            INSERT INTO donation_refund(donation_id,channel_code,provider_ref,refund_fen,confirmed_at)
-            VALUES(:id,'MOCK',:ref,:amount,:received)
-            """).param("id",paid.id().toString()).param("ref",event.eventRef()).param("amount",amount)
-            .param("received",receivedAt.toLocalDateTime()).update();
-        db.sql("UPDATE donation SET refunded_fen=refunded_fen+:amount WHERE id=:id")
-            .param("amount",amount).param("id",paid.id().toString()).update();
-        db.sql("UPDATE donation_ticket SET state='VOID' WHERE donation_id=:id AND state='ISSUED'")
-            .param("id",paid.id().toString()).update();
-        addEntry(job,paid.id(),"REFUND",-amount,receivedAt);
+        recordRefund(job.dedupeKey(),paid.id(),event.eventRef(),amount,receivedAt);
         return "APPLIED";
     }
 
+    private void recordRefund(UUID eventId, UUID donation, String ref, long amount, OffsetDateTime receivedAt) {
+        db.sql("""
+            INSERT INTO donation_refund(donation_id,channel_code,provider_ref,refund_fen,confirmed_at)
+            VALUES(:id,'MOCK',:ref,:amount,:received)
+            """).param("id",donation.toString()).param("ref",ref).param("amount",amount)
+            .param("received",receivedAt.toLocalDateTime()).update();
+        db.sql("UPDATE donation SET refunded_fen=refunded_fen+:amount WHERE id=:id")
+            .param("amount",amount).param("id",donation.toString()).update();
+        db.sql("UPDATE donation_ticket SET state='VOID' WHERE donation_id=:id AND state='ISSUED'")
+            .param("id",donation.toString()).update();
+        addEntry(eventId,donation,"REFUND",-amount,receivedAt);
+    }
+
     private boolean available(String project,long target,long amount) {
-        long net = db.sql("""
+        return amount <= target-netRaised(project);
+    }
+
+    private long netRaised(String project) {
+        return db.sql("""
             SELECT COALESCE(SUM(d.paid_fen-d.refunded_fen),0)
             FROM donation d JOIN channel_project c ON c.id=d.channel_project_id WHERE c.project_id=:id
             """).param("id",project).query(Long.class).single();
-        return amount <= target-net;
     }
 
-    private void addEntry(Job job, UUID donation, String kind, long delta, OffsetDateTime receivedAt) {
+    private void addEntry(UUID eventId, UUID donation, String kind, long delta, OffsetDateTime receivedAt) {
         db.sql("""
             INSERT INTO finance_entry(donation_id,event_id,kind,delta_fen,effective_at)
             VALUES(:donation,:event,:kind,:delta,:received)
-            """).param("donation",donation.toString()).param("event",job.dedupeKey().toString()).param("kind",kind).param("delta",delta)
+            """).param("donation",donation.toString()).param("event",eventId.toString()).param("kind",kind).param("delta",delta)
             .param("received",receivedAt.toLocalDateTime()).update();
     }
 }

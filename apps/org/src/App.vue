@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RoleGuide from '../../shared/RoleGuide.vue'
+import {signOut} from '../../shared/sessionGate'
 import BrushTitle from '../../shared/BrushTitle.vue'
 import WorkbenchSky from '../../shared/WorkbenchSky.vue'
 import '../../shared/workbench.css'
@@ -52,6 +53,15 @@ async function refresh() {
   projects.value = nextProjects
   qualifications.value = nextQualifications
   updates.value = nextUpdates
+}
+function refundOverflow(id: string) {
+  if (!window.confirm('将按捐赠时间从晚到早退回超募金额，并向受影响的用户发送感谢信。确认办理？')) return
+  let refunded = ''
+  return run(async () => {
+    const result = await post<{ refundedFen:string; count:number }>('/org/projects/' + id + '/overflow-refund')
+    refunded = '已办理 ' + result.count + ' 笔，合计 ' + money(result.refundedFen)
+    await refresh()
+  }).then(() => { if (!error.value && refunded) message.value = refunded })
 }
 function saveDraft() {
   return run(async () => {
@@ -119,7 +129,6 @@ async function syncModule(){
 onMounted(()=>window.addEventListener('hashchange',syncModule))
 onUnmounted(()=>window.removeEventListener('hashchange',syncModule))
 onMounted(() => run(async () => {
-  await post('/demo/session', { role: 'org' })
   await refresh()
 }))
 </script>
@@ -127,7 +136,7 @@ onMounted(() => run(async () => {
 <template>
   <div class="shell star-workbench">
     <WorkbenchSky />
-    <header><strong class="brand">组织工作台 · 本地演示</strong><RoleGuide role="org" /><a :href="userUrl">用户端</a></header>
+    <header><strong class="brand">组织工作台 · 本地演示</strong><RoleGuide role="org" /><button class="secondary" @click="signOut">退出登录</button></header>
     <main>
       <section class="hero"><BrushTitle title="LINK公益中心项目管理" />
         <nav class="star-planks" aria-label="组织端导航"><a href="#fundraising"><span>募集看板</span></a><a href="#draft"><span>项目草稿</span></a><a href="#qualifications"><span>机构认证</span></a><a href="#updates"><span>进展与结项</span></a></nav>
@@ -146,6 +155,7 @@ onMounted(() => run(async () => {
               <td><div class="action">
                 <template v-if="project.status === 'DRAFT'"><button class="secondary" :disabled="busy" @click="edit(project)">编辑</button><button :disabled="busy" @click="submit(project)">送审</button></template>
                 <button v-if="['OPEN','PAUSED','CLOSED'].includes(project.status)" class="secondary" :disabled="busy" @click="openDonors(project)">脱敏捐赠记录</button>
+                <button v-if="BigInt(project.netFen) > BigInt(project.targetFen)" class="secondary" :disabled="busy" @click="refundOverflow(project.id)">退回超募金额</button>
               </div></td>
             </tr></tbody></table>
         </div>

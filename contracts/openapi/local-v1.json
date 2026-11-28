@@ -1272,6 +1272,16 @@
               }
             }
           },
+          "202": {
+            "description": "已收到机构开户申请，等待平台审核",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalUserId"
+                }
+              }
+            }
+          },
           "400": {
             "description": "请求格式有误",
             "content": {
@@ -1318,61 +1328,160 @@
     "/api/v1/plaza/posts/{id}/comments": {
       "get": {
         "summary": "公开河灯评论",
-        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
-        "responses": { "200": { "description": "已公开评论" } }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已公开评论"
+          }
+        }
       },
       "post": {
         "summary": "发表评论",
-        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
-        "responses": { "204": { "description": "已发布" } }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已发布"
+          }
+        }
       }
     },
     "/api/v1/admin/lantern-comments": {
       "get": {
         "summary": "审核人员查看评论",
-        "responses": { "200": { "description": "评论列表" } }
+        "responses": {
+          "200": {
+            "description": "评论列表"
+          }
+        }
       }
     },
     "/api/v1/admin/lantern-comments/{id}/hide": {
       "post": {
         "summary": "隐藏评论",
-        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
-        "responses": { "204": { "description": "已隐藏" } }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已隐藏"
+          }
+        }
       }
     },
     "/api/v1/plaza/contacts": {
       "post": {
         "summary": "按完整 ID 或用户名片段查找公开用户",
-        "responses": { "200": { "description": "搜索结果" } }
+        "responses": {
+          "200": {
+            "description": "搜索结果"
+          }
+        }
       }
     },
     "/api/v1/me/friends/{id}": {
       "post": {
         "summary": "添加公开用户到好友",
-        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
-        "responses": { "204": { "description": "已添加" } }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已添加"
+          }
+        }
       }
     },
     "/api/v1/me/interactions": {
       "get": {
         "summary": "读取最近 50 条互动记录",
-        "responses": { "200": { "description": "互动对象、动作及时间" } }
+        "responses": {
+          "200": {
+            "description": "互动对象、动作及时间"
+          }
+        }
       }
     },
     "/api/v1/me/recovery-code": {
       "post": {
         "summary": "为当前账号生成一次性密码恢复码",
-        "responses": { "200": { "description": "新的恢复码" } }
+        "responses": {
+          "200": {
+            "description": "新的恢复码"
+          }
+        }
       }
     },
     "/api/v1/auth/recover": {
       "post": {
         "summary": "用恢复码重置密码",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": {
-          "type": "object", "required": ["account", "code", "password"],
-          "properties": { "account": { "type": "string" }, "code": { "type": "string" }, "password": { "type": "string", "minLength": 8 } }
-        } } } },
-        "responses": { "204": { "description": "密码已重置，恢复码已作废" } }
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "account",
+                  "code",
+                  "password"
+                ],
+                "properties": {
+                  "account": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 8
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "密码已重置，恢复码已作废"
+          }
+        }
       }
     },
     "/api/v1/auth/login": {
@@ -3084,6 +3193,9 @@
                           }
                         }
                       }
+                    },
+                    "dance": {
+                      "$ref": "#/components/schemas/RiverDance"
                     }
                   }
                 }
@@ -5387,6 +5499,206 @@
           }
         }
       }
+    },
+    "/api/v1/auth/session": {
+      "get": {
+        "operationId": "currentSession",
+        "summary": "查询当前登录身份",
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "guest",
+                        "user",
+                        "org",
+                        "admin"
+                      ]
+                    },
+                    "demoEnabled": {
+                      "type": "boolean"
+                    },
+                    "registered": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "demoEnabled",
+                    "registered"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/admin/users/{id}/recovery-code": {
+      "post": {
+        "operationId": "issueRecovery",
+        "summary": "管理员签发一次性密码恢复码",
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/org/projects/{id}/overflow-refund": {
+      "post": {
+        "operationId": "refundOverflow",
+        "summary": "按捐赠时间倒序退回超募款项",
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "refundedFen": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "refundedFen",
+                    "count"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/overflow-notes": {
+      "get": {
+        "operationId": "overflowNotes",
+        "summary": "查询超募退款感谢信",
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "projectTitle": {
+                        "type": "string"
+                      },
+                      "organization": {
+                        "type": "string"
+                      },
+                      "refundFen": {
+                        "type": "string"
+                      },
+                      "issuedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "projectTitle",
+                      "organization",
+                      "refundFen",
+                      "issuedAt"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plaza/dance": {
+      "post": {
+        "operationId": "riverDance",
+        "summary": "发起或加入河岸共舞",
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiverDance"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5958,6 +6270,14 @@
             "format": "password",
             "minLength": 8,
             "maxLength": 128
+          },
+          "identity": {
+            "type": "string",
+            "enum": [
+              "user",
+              "org",
+              "admin"
+            ]
           }
         },
         "required": [
@@ -5986,6 +6306,23 @@
               },
               "accepted": {
                 "type": "boolean"
+              },
+              "organization": {
+                "type": "string"
+              },
+              "creditCode": {
+                "type": "string",
+                "pattern": "^[0-9A-Za-z]{18}$"
+              },
+              "evidenceRef": {
+                "type": "string"
+              },
+              "validTo": {
+                "type": "string",
+                "format": "date"
+              },
+              "staffCode": {
+                "type": "string"
               }
             },
             "required": [
@@ -6981,6 +7318,39 @@
             }
           }
         }
+      },
+      "RiverDance": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "leaderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "remainingMs": {
+            "type": "integer"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "leaderId",
+          "nickname",
+          "remainingMs",
+          "members"
+        ]
       }
     }
   }

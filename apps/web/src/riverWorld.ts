@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { outfitColors, riverStations, type RiverPeer, type RiverStop, type RiverTarget } from './riverStations'
+import { outfitColors, riverStations, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance } from './riverStations'
 import { buildScenery, riverX } from './riverScenery'
 
 type FeedingEffect = { delta: number; promoted: boolean }
@@ -403,6 +403,40 @@ export function createRiverWorld(
     camera.lookAt(x - (narrow ? 2.15 : 1), 0.75, z - 5)
     camera.updateProjectionMatrix()
   }
+  let dance:SceneDance|undefined
+  let danceFollowing=false
+  const stage = new THREE.Group()
+  const cabinets = new THREE.BoxGeometry(.66,1.13,.57)
+  const cabinetMaterial = new THREE.MeshStandardMaterial({color:0x252147,roughness:.58})
+  const driver = new THREE.CircleGeometry(.23,20)
+  const driverMaterial = new THREE.MeshBasicMaterial({color:0x99e5ff})
+  const beams:THREE.Mesh<THREE.ConeGeometry,THREE.MeshBasicMaterial>[]=[]
+  const beamGeometry = new THREE.ConeGeometry(.92,2.6,20,1,true)
+  for (const side of [-1,1]) {
+    const cabinet = new THREE.Mesh(cabinets,cabinetMaterial)
+    const cone = new THREE.Mesh(driver,driverMaterial)
+    cabinet.position.set(0,.58,side*1.25)
+    cone.position.set(0,0,.29)
+    cabinet.add(cone)
+    stage.add(cabinet)
+    const beam = new THREE.Mesh(beamGeometry,new THREE.MeshBasicMaterial({
+      color:side<0?0x67e9ff:0xff7dc8,transparent:true,opacity:.27,
+      depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,
+    }))
+    beam.position.set(-.72,1.02,side*1.25)
+    stage.add(beam)
+    beams.push(beam)
+  }
+  stage.visible=false
+  scene.add(stage)
+
+  function danceStep(actor:ReturnType<typeof makePig>,phase:number) {
+    actor.character.position.y+=Math.abs(Math.sin(phase))*.32
+    actor.character.position.z+=Math.sin(phase/2)*.19
+    actor.head.rotation.z+=Math.cos(phase/2)*.24
+    actor.legs.forEach((leg,index)=>{leg.rotation.x+=Math.sin(phase+index*Math.PI)*.33})
+  }
+
   function draw(dt: number) {
     time += dt
     if (feeding) {
@@ -496,6 +530,34 @@ export function createRiverWorld(
         actor.character.position.y+=actionWave*.62
       }
     }
+    const remaining = dance ? dance.ends-performance.now() : 0
+    stage.visible = false
+    if (dance && remaining>0) {
+      const selfLeads = dance.selfId===dance.leaderId
+      const leader = selfLeads ? pig.root : companions.get(dance.leaderId)?.model
+      const phase=(10_000-remaining)*Math.PI/500
+      if (leader) {
+        stage.visible = true
+        stage.position.set(leader.position.x-1.9,.1,leader.position.z-.45)
+        beams.forEach((beam,i)=>{
+          beam.rotation.z=1.6+Math.sin(phase/2+i*Math.PI)*.35
+          beam.rotation.x=Math.sin(phase/3+i)*.35
+          beam.material.opacity=.18+.14*Math.abs(Math.sin(phase+i))
+        })
+        if (!selfLeads && dance.members.includes(dance.selfId) && !held.lengthSq() && !feeding &&
+          (target.distanceToSquared(pig.root.position)<.04 || danceFollowing)) {
+          const index=dance.members.indexOf(dance.selfId)
+          const angle=(index+1)*2.4
+          aim(leader.position.x+Math.cos(angle)*2.15,leader.position.z+Math.sin(angle)*2.15)
+          danceFollowing=true
+        }
+      }
+      if (dance.members.includes(dance.selfId)) danceStep(pig,phase)
+      for (const member of dance.members) {
+        const peer=companions.get(member)
+        if (peer) danceStep(peer.actor,phase)
+      }
+    } else danceFollowing=false
     stars.position.set(cameraFocus.x-5,0,cameraFocus.y)
     fireflies.position.set(cameraFocus.x-4,0,cameraFocus.y)
     moon.position.set(cameraFocus.x-10,10,cameraFocus.y-34)
@@ -551,15 +613,17 @@ export function createRiverWorld(
   frame = requestAnimationFrame(tick)
   return {
     move(x: number, z: number) {
+      danceFollowing = false
       flight = false
       if (!feeding && gestureTime<=0) aim(target.x + x * 0.63, target.z + z * 0.63)
     },
     hold(x: number, z: number) { held.set(x, z) },
-    tap,
+    tap(x: number, y: number) { danceFollowing=false; tap(x,y) },
     peers: setPeers,
     nearby,
     wear: pig.wear,
     perform,
+    dance(value?:SceneDance) { if (dance?.id!==value?.id) danceFollowing=false; dance=value },
     location: () => ({distance:-pig.root.position.z,offset:pig.root.position.x-riverX(-pig.root.position.z)}),
     projects: scenery.projects,
     lanterns: scenery.lanterns,

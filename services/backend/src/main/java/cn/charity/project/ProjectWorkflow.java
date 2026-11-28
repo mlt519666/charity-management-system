@@ -265,7 +265,11 @@ public class ProjectWorkflow {
             """).param("status",approve?"VERIFIED":"REJECTED").param("note",reviewNote(input,approve))
             .param("id",id).param("approve",approve).update();
         if (count!=1) throw ApiException.conflict("QUALIFICATION_NOT_PENDING","资质已过期或不在待审状态");
-        if (approve) db.sql("UPDATE organization SET status='VERIFIED' WHERE id=:id").param("id",org).update();
+        if (approve) {
+            db.sql("UPDATE organization SET status='VERIFIED' WHERE id=:id").param("id",org).update();
+            db.sql("UPDATE org_member SET status='ACTIVE' WHERE org_id=:id AND status='INVITED'")
+                .param("id",org).update();
+        }
         else db.sql("UPDATE organization SET status='CORRECTION' WHERE id=:id AND status='SUBMITTED'").param("id",org).update();
         audit(actor,"QUALIFICATION_REVIEWED",id,approve?"VERIFIED":"REJECTED");
     }
