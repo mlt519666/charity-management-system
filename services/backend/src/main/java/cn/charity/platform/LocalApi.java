@@ -585,6 +585,29 @@ public class LocalApi {
         return sessions.staff();
     }
 
+    @GetMapping("/api/v1/admin/staff-roster")
+    List<LocalAccounts.RosterEntry> staffRoster(HttpServletRequest request) {
+        sessions.requireCapability(request,"SETTINGS");
+        sessions.account(request);
+        return accounts.roster();
+    }
+
+    @PostMapping("/api/v1/admin/staff-roster")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void saveStaffRoster(@RequestBody LocalAccounts.RosterInput input,HttpServletRequest request) {
+        UUID actor=sessions.requireCapability(request,"SETTINGS");
+        sessions.account(request);
+        accounts.saveRoster(actor,input);
+    }
+
+    @PostMapping("/api/v1/admin/staff-roster/{number}/revoke")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void revokeStaffRoster(@PathVariable String number,HttpServletRequest request) {
+        UUID actor=sessions.requireCapability(request,"SETTINGS");
+        sessions.account(request);
+        accounts.revokeRoster(actor,number);
+    }
+
     @PostMapping("/api/v1/admin/staff/{id}/role")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void role(@PathVariable UUID id,@RequestBody SessionInput input,HttpServletRequest request) {

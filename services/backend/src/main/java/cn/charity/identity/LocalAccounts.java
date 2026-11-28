@@ -10,6 +10,7 @@ import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -31,9 +32,78 @@ public class LocalAccounts {
     public record Credentials(String account, String password, String identity) {}
     public record Recovery(String account, String code, String password) {}
     public record Registration(String account, String password, String nickname, String ageBand, boolean accepted,
-                               String identity,String organization,String creditCode,String evidenceRef,LocalDate validTo,String staffCode) {}
+                               String identity,String organization,String creditCode,String evidenceRef,LocalDate validTo,String staffCode,String staffNumber) {}
     record Stored(String userId, byte[] passwordSalt, byte[] passwordHash, String status, long sessionVersion) {}
     public record Login(UUID userId, long sessionVersion) {}
+    public record RosterInput(String staffNumber,String code,String role,Integer validDays) {}
+    public record RosterEntry(String staffNumber,String role,String state,OffsetDateTime expiresAt,String accountName) {}
+    record RosterCredential(String roleCode,byte[] codeSalt,byte[] codeHash) {}
+
+    public java.util.List<RosterEntry> roster() {
+        return db.sql("""
+            SELECT r.staff_number,r.role_code role,r.expires_at,s.subject account_name,
+              CASE WHEN r.claimed_by IS NOT NULL THEN 'USED' WHEN r.revoked_at IS NOT NULL THEN 'REVOKED'
+                   WHEN r.expires_at<=NOW(6) THEN 'EXPIRED' ELSE 'AVAILABLE' END state
+            FROM staff_registration_roster r LEFT JOIN staff_identity s ON s.id=r.claimed_by ORDER BY r.staff_number
+            """).query(RosterEntry.class).list();
+    }
+
+    @Transactional
+    public void saveRoster(UUID actor,RosterInput input) {
+        String number=staffNumber(input.staffNumber());
+        if (input.role()==null || !java.util.Set.of("SYSTEM_ADMIN","REVIEWER","FINANCE","AUDITOR").contains(input.role()))
+            throw ApiException.invalid("ROSTER_ROLE","请选择有效岗位");
+        if (input.validDays()==null || input.validDays()<1 || input.validDays()>90)
+            throw ApiException.invalid("ROSTER_EXPIRY","有效期请填写 1 至 90 天");
+        String code=rosterCode(input.code());
+        byte[] salt=new byte[16];
+        RANDOM.nextBytes(salt);
+        db.sql("""
+            INSERT INTO staff_registration_roster(staff_number,code_salt,code_hash,role_code,expires_at)
+            VALUES(:number,:salt,:hash,:role,NOW(6)+INTERVAL :days DAY)
+            ON DUPLICATE KEY UPDATE
+              code_salt=IF(claimed_by IS NULL,:salt,code_salt),code_hash=IF(claimed_by IS NULL,:hash,code_hash),
+              role_code=IF(claimed_by IS NULL,:role,role_code),expires_at=IF(claimed_by IS NULL,NOW(6)+INTERVAL :days DAY,expires_at),
+              revoked_at=IF(claimed_by IS NULL,NULL,revoked_at)
+            """).param("number",number).param("salt",salt).param("hash",hash(code,salt))
+            .param("role",input.role()).param("days",input.validDays()).update();
+        boolean used=db.sql("SELECT claimed_by IS NOT NULL FROM staff_registration_roster WHERE staff_number=:number FOR UPDATE")
+            .param("number",number).query(Boolean.class).single();
+        if (used) throw ApiException.conflict("ROSTER_USED","该工号已用于开户");
+        rosterAudit(actor,number,"STAFF_ROSTER_SAVED",input.role());
+    }
+
+    @Transactional
+    public void revokeRoster(UUID actor,String staffNumber) {
+        String number=staffNumber(staffNumber);
+        if (db.sql("""
+            UPDATE staff_registration_roster SET revoked_at=NOW(6)
+            WHERE staff_number=:number AND claimed_by IS NULL AND revoked_at IS NULL AND expires_at>NOW(6)
+            """).param("number",number).update()!=1)
+            throw ApiException.conflict("ROSTER_NOT_AVAILABLE","此条目当前不可撤销");
+        rosterAudit(actor,number,"STAFF_ROSTER_REVOKED","REVOKED");
+    }
+
+    private void rosterAudit(UUID actor,String number,String action,String state) {
+        db.sql("""
+            INSERT INTO audit_log(actor_ref,action_code,target_ref,after_safe)
+            VALUES(:actor,:action,:number,JSON_OBJECT('status',:state))
+            """).param("actor",actor.toString()).param("action",action).param("number",number).param("state",state).update();
+    }
+
+    private static String staffNumber(String value) {
+        String number=value==null?"":value.strip().toUpperCase(Locale.ROOT);
+        if (!number.matches("[A-Z0-9][A-Z0-9_-]{1,39}"))
+            throw ApiException.invalid("ROSTER_NUMBER","工号须为 2 至 40 位字母、数字、横线或下划线");
+        return number;
+    }
+
+    private static String rosterCode(String code) {
+        String value=code==null?"":code.strip();
+        if (value.length()<12 || value.length()>128)
+            throw ApiException.invalid("ROSTER_CODE_LENGTH","登记码须为 12 至 128 个字符");
+        return value;
+    }
 
     @Transactional
     public UUID register(Registration input) {
@@ -80,7 +150,17 @@ public class LocalAccounts {
             .param("id",staff).param("name",account(input.account())).update();
         db.sql("INSERT INTO local_staff_login VALUES(:user,:staff)").param("user",user.toString()).param("staff",staff).update();
         if ("admin".equals(identity)) {
-            String code=ProjectWorkflow.required(input.staffCode(),128,"工号登记码");
+            String role=input.staffNumber()==null || input.staffNumber().isBlank()
+                ? claimInitialEnrollment(staff,input.staffCode()) : claimRoster(staff,input);
+            db.sql("INSERT INTO platform_role_assignment(staff_id,role_code) VALUES(:staff,:role)")
+                .param("staff",staff).param("role",role).update();
+            return;
+        }
+        registerOrganization(staff,input);
+    }
+
+    private String claimInitialEnrollment(String staff,String value) {
+            String code=ProjectWorkflow.required(value,128,"一次性初始化登记码");
             byte[] digest=recoveryHash(code);
             String role=db.sql("""
                 SELECT role_code FROM local_staff_enrollment
@@ -89,10 +169,25 @@ public class LocalAccounts {
                 .orElseThrow(()->ApiException.invalid("STAFF_CODE_INVALID","登记码无效、已使用或已过期，请向部署管理员领取本站的新登记码"));
             db.sql("UPDATE local_staff_enrollment SET claimed_by=:staff WHERE code_hash=:code")
                 .param("staff",staff).param("code",digest).update();
-            db.sql("INSERT INTO platform_role_assignment(staff_id,role_code) VALUES(:staff,:role)")
-                .param("staff",staff).param("role",role).update();
-            return;
-        }
+            return role;
+    }
+
+    private String claimRoster(String staff,Registration input) {
+        String number=staffNumber(input.staffNumber());
+        String code=rosterCode(input.staffCode());
+        var entry=db.sql("""
+            SELECT role_code,code_salt,code_hash FROM staff_registration_roster
+            WHERE staff_number=:number AND expires_at>NOW(6) AND revoked_at IS NULL AND claimed_by IS NULL FOR UPDATE
+            """).param("number",number).query(RosterCredential.class).optional();
+        byte[] attempted=hash(code,entry.map(RosterCredential::codeSalt).orElse(EMPTY_SALT));
+        if (entry.isEmpty() || !MessageDigest.isEqual(attempted,entry.get().codeHash()))
+            throw ApiException.invalid("ROSTER_MISMATCH","工号与登记码不匹配，或清单条目已使用、过期或撤销");
+        db.sql("UPDATE staff_registration_roster SET claimed_by=:staff WHERE staff_number=:number")
+            .param("staff",staff).param("number",number).update();
+        return entry.get().roleCode();
+    }
+
+    private void registerOrganization(String staff,Registration input) {
         String name=ProjectWorkflow.required(input.organization(),150,"机构名称");
         String credit=ProjectWorkflow.required(input.creditCode(),18,"统一社会信用代码").toUpperCase(Locale.ROOT);
         if (!credit.matches("[0-9A-Z]{18}")) throw ApiException.invalid("CREDIT_INVALID","请填写 18 位统一社会信用代码");

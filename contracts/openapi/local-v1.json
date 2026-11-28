@@ -5965,6 +5965,163 @@
           }
         }
       }
+    },
+    "/api/v1/admin/staff-roster": {
+      "get": {
+        "operationId": "listStaffRoster",
+        "summary": "读取平台开户清单的状态与绑定账号",
+        "security": [
+          {
+            "localSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "staffNumber",
+                      "role",
+                      "state",
+                      "expiresAt",
+                      "accountName"
+                    ],
+                    "properties": {
+                      "staffNumber": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$"
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "SYSTEM_ADMIN",
+                          "REVIEWER",
+                          "FINANCE",
+                          "AUDITOR"
+                        ]
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "AVAILABLE",
+                          "USED",
+                          "EXPIRED",
+                          "REVOKED"
+                        ]
+                      },
+                      "expiresAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "accountName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveStaffRoster",
+        "summary": "保存或重设未使用的开户条目",
+        "security": [
+          {
+            "localSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "staffNumber",
+                  "role",
+                  "code",
+                  "validDays"
+                ],
+                "properties": {
+                  "staffNumber": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "SYSTEM_ADMIN",
+                      "REVIEWER",
+                      "FINANCE",
+                      "AUDITOR"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 12,
+                    "maxLength": 128,
+                    "writeOnly": true
+                  },
+                  "validDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "已保存"
+          },
+          "409": {
+            "description": "工号已注册"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/staff-roster/{number}/revoke": {
+      "post": {
+        "operationId": "revokeStaffRoster",
+        "summary": "撤销尚可用的开户条目",
+        "security": [
+          {
+            "localSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已撤销"
+          },
+          "409": {
+            "description": "条目当前不可撤销"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6589,6 +6746,13 @@
               },
               "staffCode": {
                 "type": "string"
+              },
+              "staffNumber": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 40
               }
             },
             "required": [

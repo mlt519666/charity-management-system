@@ -6,9 +6,10 @@ const props=withDefaults(defineProps<{demoEnabled?:boolean}>(),{demoEnabled:fals
 const mode = ref<'login'|'register'|'recover'>('login')
 const code = ref('')
 const notice = ref('')
+const initialEnrollment = ref(false)
 const requested=new URLSearchParams(location.search).get('identity')
 const input = reactive({ account:'', password:'', nickname:'', ageBand:'ADULT', accepted:false,
-  identity:requested==='org'||requested==='admin'?requested:'user',organization:'',creditCode:'',evidenceRef:'',validTo:'',staffCode:'' })
+  identity:requested==='org'||requested==='admin'?requested:'user',organization:'',creditCode:'',evidenceRef:'',validTo:'',staffCode:'',staffNumber:'' })
 const busy = ref(false)
 const failure = ref('')
 
@@ -18,6 +19,7 @@ function switchMode(next:typeof mode.value) {
   notice.value=''
   input.password=''
   code.value=''
+  initialEnrollment.value=false
 }
 
 async function enter(role?: string) {
@@ -34,7 +36,8 @@ async function enter(role?: string) {
       return
     }
     else if (mode.value === 'register') {
-      await post('/auth/register',{...input,validTo:input.validTo||null})
+      await post('/auth/register',{...input,validTo:input.validTo||null,
+        staffNumber:initialEnrollment.value?null:input.staffNumber})
       if(input.identity==='org'){
         input.password=''
         mode.value='login'
@@ -57,7 +60,7 @@ async function enter(role?: string) {
   <section id="login" class="card account-card" aria-labelledby="account-title">
     <h2 id="account-title">{{ mode === 'login' ? '登录 LINK公益' : mode === 'recover' ? '找回密码' : '注册 LINK公益账号' }}</h2>
     <p v-if="mode==='register' && input.identity==='org'" class="muted account-intro">填报统一社会信用代码和机构资质，由平台审核后开通账号。</p>
-    <p v-else-if="mode==='register' && input.identity==='admin'" class="muted account-intro">请向部署管理员领取本站签发的一次性岗位登记码。登记码有效期 24 小时。</p>
+    <p v-else-if="mode==='register' && input.identity==='admin'" class="muted account-intro">填写管理员给你的工号和岗位登记码，岗位按开户清单分配。</p>
     <p v-else-if="mode==='recover'" class="muted account-intro">输入已保存或由管理员签发的恢复码。新签发的恢复码有效期为 24 小时，仅可使用一次。</p>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
@@ -78,7 +81,13 @@ async function enter(role?: string) {
             <label class="field">资质材料编号<input v-model.trim="input.evidenceRef" required maxlength="500"></label>
             <label class="field">资质有效期<input v-model="input.validTo" type="date" required></label>
           </template>
-          <label v-if="input.identity==='admin'" class="field">岗位登记码<input v-model.trim="input.staffCode" required maxlength="128" autocomplete="off"></label>
+          <template v-if="input.identity==='admin'">
+            <label v-if="!initialEnrollment" class="field">工号<input v-model.trim="input.staffNumber" required minlength="2" maxlength="40"></label>
+            <label class="field">{{ initialEnrollment ? '初始化登记码' : '岗位登记码' }}
+              <input v-model.trim="input.staffCode" type="password" required maxlength="128" autocomplete="off">
+            </label>
+            <label class="check"><input v-model="initialEnrollment" type="checkbox">使用已领取的一次性初始化登记码</label>
+          </template>
           <label class="check wide"><input v-model="input.accepted" required type="checkbox">我同意使用测试数据。未成年账号每笔模拟捐赠最多 100 元。</label>
         </template>
       </div>

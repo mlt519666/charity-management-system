@@ -8,6 +8,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { API, api, chinaDateTime, errorMessage, money, post, statusName, toFen } from '../../shared/api'
 import type { AuditRow, ChannelEvent, Counts, DonationTicket, GrowthRule, LedgerRow, ManagedUser, PlatformAccess, PlazaPost, Project, ProjectReview, ProjectUpdate, Qualification, Reconciliation, StaffRole, Support } from '../../shared/api'
 import ReviewActions from './ReviewActions.vue'
+import StaffRoster from './StaffRoster.vue'
 import type { LanternComment } from '../../shared/api'
 const lanternComments=ref<LanternComment[]>([])
 const props=defineProps<{allowSwitch:boolean;registered:boolean}>()
@@ -287,6 +288,7 @@ onMounted(()=>run(async()=>{
         </section>
       </template>
       <template v-else-if="page === 'settings'">
+        <StaffRoster v-if="props.registered && can('SETTINGS')" />
         <section class="card"><h2>成长值配置 · 版本 {{ growthVersion }}</h2>
           <form class="horizontal short-form" @submit.prevent="mutate('/admin/growth-rules',{pointsPerFeed:growthPoints})">
             <label class="field">每份饲料成长值<input v-model.number="growthPoints" type="number" required min="1" max="100"></label><button :disabled="loading">更新规则</button>
