@@ -229,7 +229,8 @@ export function createRiverWorld(
   camera.lookAt(0, 0.95, -2.3)
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' })
   renderer.setClearColor(0x000000, 0)
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65))
+  const resolutionLimit=window.matchMedia('(pointer: coarse)').matches?1.25:1.65
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, resolutionLimit))
   renderer.domElement.setAttribute('aria-hidden', 'true')
   host.appendChild(renderer.domElement)
   scene.add(new THREE.HemisphereLight(0xcce1ff, 0x695b83, 2.12))
