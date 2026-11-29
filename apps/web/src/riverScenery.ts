@@ -1,7 +1,8 @@
 import * as T from 'three'
-import { bridgeDistance, riverStations, stageDistance, type RiverObject, type RiverStop, type RiverTarget } from './riverStations'
+import { bridgeDistance, riverStations, stageDistance, stageVenueX, type RiverObject, type RiverStop, type RiverTarget } from './riverStations'
 
 export const riverX = (distance: number) => 2.5 * Math.sin(distance * 0.114) + 1.4 * Math.sin(distance * 0.049)
+const inTheater=(x:number,distance:number)=>distance<=stageDistance+5 && x>stageVenueX-13 && x<stageVenueX+12
 const reach = 28
 const bankY = 0.085
 const distanceOf = (id: RiverStop) => riverStations.find(station => station.id === id)!.distance
@@ -171,23 +172,25 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
     for (let key = current-1; key <= current+3; key++) {
       if (chunks.has(key)) continue
       const start = key*reach, group = new T.Group()
-      group.add(ribbon(start,-3.6,3.6,-.29,water),ribbon(start,-18,-3.55,bankY,land),ribbon(start,3.55,18,bankY,land))
+      group.add(ribbon(start,-3.6,3.6,-.29,water),ribbon(start,-38,-3.55,bankY,land),ribbon(start,3.55,18,bankY,land))
       for (let i = 0; i < 16; i++) {
         const d = start + i*1.75 + .24, side = i%2 ? 1 : -1
-        if (Math.abs(d-bridgeDistance)<1.9 || (side<0 && d>stageDistance-8 && d<stageDistance+3)) continue
+        if (Math.abs(d-bridgeDistance)<2.4) continue
         const x = riverX(d)+side*(3.68 + .16*Math.sin(i+key))
         mesh(group,stoneGeo,rock,x,.03,-d,.27+.15*Math.cos(i),.27,.25+.15*Math.sin(i))
         if (i % 2 === 1) {
           const marker = mesh(group,glowGeo,i % 4 === 1 ? mint : gold,riverX(d)+4.15,.14,-d,.055,.09,.055)
           marker.rotation.y = i
         }
-        if (i%4 === 0) {
+        const treeX=riverX(d)+side*(8.5+1.1*Math.sin(i+key))
+        if (i%4 === 0 && !inTheater(treeX,d)) {
           const pine = new T.Group()
-          pine.position.set(riverX(d)+side*(8.5 + 1.1*Math.sin(i+key)),bankY,-d)
+          pine.position.set(treeX,bankY,-d)
           tree(pine,.64+Math.abs(Math.sin(i+key))*.3)
           group.add(pine)
         }
         const patchX = riverX(d)+side*(5.2+2.7*(.5+.5*Math.sin(i*12.7+key)))
+        if(inTheater(patchX,d)) continue
         mesh(group,stoneGeo,rock,patchX,.21,-d,.34,.24,.26)
         for (let j=0;j<3;j++) {
           const xj=patchX+.25*j, zj=-d+.27*Math.sin(j+i)

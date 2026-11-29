@@ -9,9 +9,10 @@ import Community from './Community.vue'
 import RiverHero from './RiverHero.vue'
 import PigPortrait from './PigPortrait.vue'
 import PigNumber from './PigNumber.vue'
-import { playDanceTrack } from './riverDanceAudio'
+import { playDanceTrack, stageTrack } from './riverDanceAudio'
 import type { FundraisingShow } from './riverStations'
-import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, type RiverDance, type SceneDance, type RiverPeer, type RiverStop, type RiverTarget, type Wardrobe } from './riverStations'
+import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, seatName, seatsPerSection, stageActs,
+  type RiverDance, type SceneDance, type RiverPeer, type RiverStop, type RiverTarget, type StageAct, type StagePerformer, type Wardrobe } from './riverStations'
 import './game.css'
 
 const projects = ref<Project[]>([])
@@ -33,11 +34,18 @@ const outfitColor=ref('mint')
 const outfitChoice=computed(()=>outfitStyle.value+'-'+outfitColor.value)
 const outfitOwned=computed(()=>wardrobe.value?.owned.includes(outfitChoice.value))
 const river = ref<InstanceType<typeof RiverHero>>()
-type Audience={occupied:number[];seat:number|null;reward:number|null}
+type Audience={occupied:number[];seat:number|null;reward:number|null;capacity:number;performers:StagePerformer[];performerSlot:number|null}
 const shows=ref<FundraisingShow[]>([])
 const clock=ref(Date.now())
 const showId=ref(location.hash==='#stage' ? new URLSearchParams(location.search).get('show')??'' : '')
 const audience=ref<Audience>()
+const section=ref(0)
+const stageCloseup=ref(false)
+const releasedSeats=ref(new Set<string>())
+const selectedAct=ref<StageAct>('DANCE')
+const sectionCount=computed(()=>Math.max(1,Math.ceil((audience.value?.capacity??seatsPerSection)/seatsPerSection)))
+const occupiedSeats=computed(()=>new Set(audience.value?.occupied??[]))
+const ownPerformance=computed(()=>audience.value?.performers?.find(person=>person.slot===audience.value?.performerSlot))
 const showBusy=ref(false)
 const showError=ref('')
 const rewardDialog=ref<HTMLDialogElement>()
@@ -51,18 +59,37 @@ const offeredRewards=new Set<string>()
 const featuredShow=computed(()=>shows.value.filter(show=>show.open && Date.parse(show.endsAt)>clock.value)
   .sort((first,second)=>Date.parse(first.startsAt)-Date.parse(second.startsAt))[0])
 const show=computed(()=>shows.value.find(item=>item.id===showId.value)??featuredShow.value)
+const sceneSeat=computed(()=>show.value && !releasedSeats.value.has(show.value.id)?audience.value?.seat??undefined:undefined)
 const showStarted=computed(()=>Boolean(show.value && Date.parse(show.value.startsAt)<=clock.value))
 const showEnded=computed(()=>Boolean(show.value && Date.parse(show.value.endsAt)<=clock.value))
 const showStatus=computed(()=>showEnded.value?'演出已结束':showStarted.value?'正在演出':'即将开演')
 const featuredStatus=computed(()=>featuredShow.value && Date.parse(featuredShow.value.startsAt)<=clock.value?'正在演出':'即将开演')
 const showRemaining=computed(()=>show.value ? Math.max(0, Math.ceil(
   ((showStarted.value?Date.parse(show.value.endsAt):Date.parse(show.value.startsAt))-clock.value)/1000)) : 0)
-const showPhase=computed(()=>{
-  const elapsed=(clock.value-Date.parse(show.value?.startsAt??''))/1000
-  return elapsed<60?'小猪唱歌':elapsed<120?'小猪跳舞':'小猪杂技'
+const showElapsed=computed(()=>Math.max(0,clock.value-Date.parse(show.value?.startsAt??'')))
+const actIndex=computed(()=>Math.min(2,Math.floor(showElapsed.value/60000)))
+const showPhase=computed(()=>'小猪'+stageActs[actIndex.value]?.name)
+const musicTrack=computed(()=>show.value?stageTrack(show.value.id,actIndex.value):undefined)
+watch(()=>show.value?.id,()=>{
+  audience.value=undefined
+  section.value=0
+  stageCloseup.value=false
+  showError.value=''
+  nextMusic=0
 })
-const seatName=(index:number)=>'ABCD'[Math.floor(index/4)]+(index%4+1)
-watch(()=>show.value?.id,()=>{audience.value=undefined;showError.value=''})
+function setAudience(value:Audience) {
+  if(value.seat===null) stageCloseup.value=false
+  if(value.seat!==null && audience.value?.seat!==value.seat)
+    section.value=Math.floor(value.seat/seatsPerSection)
+  section.value=Math.min(section.value,Math.max(0,Math.ceil((value.capacity??seatsPerSection)/seatsPerSection)-1))
+  const current=value.performers?.find(person=>person.slot===value.performerSlot)
+  if(current && ownPerformance.value?.act!==current.act) selectedAct.value=current.act
+  audience.value=value
+}
+function selectSection(page:number) {
+  section.value=page
+  river.value?.viewSection(page)
+}
 watch([showEnded,audience,showBusy,stop],()=>{
   const id=show.value?.id
   if (stop.value!=='stage' || !id || !showEnded.value || !audience.value || audience.value.seat===null
@@ -71,7 +98,7 @@ watch([showEnded,audience,showBusy,stop],()=>{
   void actOnShow('reward')
 })
 watch(stop,current=>{
-  if(current!=='stage') { music.value=false; stopConcert?.(); stopConcert=undefined }
+  if(current!=='stage') { music.value=false; stageCloseup.value=false; stopConcert?.(); stopConcert=undefined }
   else void syncShows()
 })
 async function syncShows() {
@@ -83,20 +110,22 @@ async function syncShows() {
     const id=show.value?.id
     if (stop.value==='stage' && signedIn.value && id && !showBusy.value) {
       const result=await api<Audience>('/stage/shows/'+id+'/audience')
-      if(show.value?.id===id && !showBusy.value) audience.value=result
+      if(show.value?.id===id && !showBusy.value) setAudience(result)
     }
   } catch(error) {
     if(stop.value==='stage' && !showBusy.value) showError.value=errorMessage(error)
   } finally { stagePolling=false }
 }
-async function actOnShow(action:'seat'|'leave'|'reward',seat?:number) {
+async function actOnShow(action:'seat'|'leave'|'reward'|'perform'|'backstage',input?:{seat:number}|{act:StageAct}) {
   const id=show.value?.id
   if (!id || !signedIn.value || showBusy.value) return
   showBusy.value=true
   showError.value=''
   try {
-    const result=await post<{points:number}>('/stage/shows/'+id+'/'+action,seat===undefined?undefined:{seat})
-    audience.value=await api<Audience>('/stage/shows/'+id+'/audience')
+    const result=await post<{points:number}>('/stage/shows/'+id+'/'+action,input)
+    const status=await api<Audience>('/stage/shows/'+id+'/audience')
+    if(show.value?.id!==id) return
+    setAudience(status)
     if(action==='reward') {
       reward.value=result.points
       rewardDialog.value?.showModal()
@@ -130,9 +159,9 @@ function concertTick() {
   }
   if(clock.value<nextMusic) return
   stopConcert?.()
-  const ms=Math.min(31_000,showRemaining.value*1000)
+  const ms=Math.min(16_000,showRemaining.value*1000,60000-showElapsed.value%60000)
   if(ms<=0)return
-  stopConcert=playDanceTrack(concertAudio,ms,ms)
+  stopConcert=playDanceTrack(concertAudio,showElapsed.value%60000+ms,ms,musicTrack.value)
   nextMusic=clock.value+ms
 }
 const peers = ref<RiverPeer[]>([])
@@ -334,12 +363,14 @@ function syncStop() {
   panel.value = stop.value==='stage'?'stage':location.hash === '#login' && !signedIn.value ? 'login' : undefined
 }
 function visit(id: RiverStop) {
+  if(stop.value==='stage' && id!=='stage' && ownPerformance.value) void actOnShow('backstage')
   panel.value = id==='stage'?'stage':undefined
   if(id==='stage' && stop.value!=='stage') showId.value=featuredShow.value?.id??''
   stop.value = id
   if (location.hash !== '#' + id) history.pushState(null, '', '#' + id)
 }
 function open(target: RiverTarget) {
+  if(target.kind==='bridge') return
   if (target.kind === 'station') {
     if (target.id !== stop.value) visit(target.id)
     chosenLantern.value = ''
@@ -348,7 +379,7 @@ function open(target: RiverTarget) {
     if(stop.value!=='stage') visit('stage')
     panel.value='stage'
     if(show.value?.open && !showEnded.value && audience.value && audience.value.seat===null)
-      void actOnShow('seat',Number(target.id))
+      void actOnShow('seat',{seat:Number(target.id)})
   } else if (target.kind === 'peer') {
     peerId.value=target.id
     panel.value='peer'
@@ -380,7 +411,7 @@ async function updatePresence(gesture?:RiverPeer['gesture']) {
   if (!gesture) pinging=true
   try {
     const result=await post<{peers:RiverPeer[];dance?:RiverDance;gestureDelayMs?:number;invitations?:DanceInvite[]}>('/plaza/enter',{
-      ...location,...(gesture?{target,gesture}:{}),
+      distance:location.distance,offset:location.offset,...(gesture?{target,gesture}:{}),
     })
     if (signedIn.value && userProfile.value===profile) {
       peers.value=result.peers
@@ -531,7 +562,9 @@ function progress(project: Project): number {
     </nav>
     <div class="river-layout river-explore">
       <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="scenePeers" :outfit="wardrobe?.worn"
-        :effect="effect" :dance="stop==='stage'?undefined:dance" :show="show" :seats="audience?.occupied" :seat="audience?.seat??undefined" @open="open" @feed="feed">
+        :effect="effect" :dance="stop==='stage'?undefined:dance" :show="show" :seats="audience?.occupied" :seat="sceneSeat"
+        :section="section" :closeup="stageCloseup" :cast="audience?.performers"
+        :performer-slot="audience?.performerSlot??undefined" @open="open" @feed="feed">
         <div v-if="inDance" class="river-dance-status">
           <span>正在共舞</span><strong role="timer" aria-label="共舞剩余时间">{{ danceSeconds }} 秒</strong>
         </div>
@@ -566,7 +599,7 @@ function progress(project: Project): number {
             <h2 id="stage-title">星河大舞台</h2>
             <button type="button" class="secondary" @click="panel=undefined">收起节目单</button>
           </div>
-          <p class="small muted">从拱桥走到对岸后，可在 3D 场景点椅子，也可从下方选择座位。</p>
+          <p class="small muted">点桥面或用方向键沿桥往返。可以点场景里的椅子，也可以在节目单选座。</p>
           <label v-if="shows.length>1" class="field">选择场次
             <select v-model="showId"><option v-for="entry in shows" :key="entry.id" :value="entry.id">{{entry.title}} · {{chinaDateTime(entry.startsAt)}}</option></select>
           </label>
@@ -574,28 +607,51 @@ function progress(project: Project): number {
           <template v-else>
             <h3>{{show.title}}</h3>
             <p>{{showStatus}}<template v-if="!showEnded"> · {{showStarted?showPhase+'，剩余':'距离开演'}} {{showRemaining}} 秒</template></p>
+            <p v-if="showStarted && !showEnded && musicTrack" class="small muted">演出曲目 {{musicTrack.name}}</p>
             <p v-if="showError" class="error" role="alert">{{showError}}</p>
             <a v-if="!signedIn" href="/?identity=user">登录后入座并领取成长值</a>
             <template v-else-if="audience">
               <template v-if="!showEnded">
                 <p v-if="audience.seat!==null" class="notice">已入座 · {{seatName(audience.seat)}}</p>
-                <div v-else-if="show.open" class="stage-seats" role="group" aria-label="选择观众席">
-                  <button v-for="index in 16" :key="index" type="button" class="secondary"
-                    :title="audience.occupied.includes(index-1)?'已占用':'可入座'"
-                    :disabled="showBusy || audience.occupied.includes(index-1)" @click="actOnShow('seat',index-1)">{{seatName(index-1)}}</button>
+                <p v-else-if="ownPerformance" class="notice">已上台 · {{stageActs.find(act=>act.id===ownPerformance?.act)?.name}}</p>
+                <template v-else-if="show.open">
+                  <div class="stage-seat-pages" aria-label="观众区">
+                    <button class="secondary" type="button" :disabled="section===0" @click="selectSection(section-1)">上一组</button>
+                    <span>第 {{section+1}} / {{sectionCount}} 组</span>
+                    <button class="secondary" type="button" :disabled="section+1>=sectionCount" @click="selectSection(section+1)">下一组</button>
+                  </div>
+                  <div class="stage-seats" role="group" aria-label="选择观众席">
+                    <button v-for="index in seatsPerSection" :key="index" type="button" class="secondary"
+                      :title="occupiedSeats.has(section*seatsPerSection+index-1)?'已占用':'可入座'"
+                      :disabled="showBusy || occupiedSeats.has(section*seatsPerSection+index-1)"
+                      @click="actOnShow('seat',{seat:section*seatsPerSection+index-1})">{{seatName(section*seatsPerSection+index-1)}}</button>
+                  </div>
+                </template>
+                <div v-if="show.open && audience.seat===null" class="stage-cast">
+                  <label class="field">表演项目
+                    <select v-model="selectedAct"><option v-for="act in stageActs" :key="act.id" :value="act.id">{{act.name}}</option></select>
+                  </label>
+                  <button type="button" :disabled="showBusy || (!ownPerformance && (audience.performers?.length??0)>=3)"
+                    @click="actOnShow('perform',{act:selectedAct})">{{ownPerformance?'更换表演':'上台表演'}}</button>
                 </div>
+                <p v-if="audience.performers?.length" class="small muted">台上玩家 {{audience.performers.map(person=>person.nickname).join('、')}}</p>
                 <div class="action">
                   <button type="button" class="secondary" :aria-pressed="music" @click="toggleConcert">{{music?'关闭音乐':'开启演出音乐'}}</button>
+                  <button v-if="sceneSeat!==undefined" type="button" class="secondary" :aria-pressed="stageCloseup"
+                    @click="stageCloseup=!stageCloseup">{{stageCloseup?'返回座位视角':'舞台特写'}}</button>
                   <button v-if="audience.seat!==null" type="button" class="secondary" :disabled="showBusy" @click="actOnShow('leave')">离座</button>
+                  <button v-if="ownPerformance" type="button" class="secondary" :disabled="showBusy" @click="actOnShow('backstage')">下台</button>
                 </div>
               </template>
               <template v-else-if="audience.seat!==null">
                 <button v-if="audience.reward===null" type="button" :disabled="showBusy" @click="actOnShow('reward')">领取观演成长值</button>
                 <p v-else class="notice">本场已获得 {{audience.reward}} 点成长值。</p>
+                <button v-if="sceneSeat!==undefined" class="secondary" type="button" @click="releasedSeats.add(show.id)">离座</button>
               </template>
+              <button v-else-if="ownPerformance" class="secondary" type="button" :disabled="showBusy" @click="actOnShow('backstage')">下台</button>
             </template>
             <template v-if="show.open && !showEnded && signedIn">
-              <p class="small muted">观演免费。入座观众可领取 1–100 点成长值。本场模拟捐赠可提高抽中较高成长值的机会。</p>
+              <p class="small muted">观演免费。入座观众可领取 1–100 点成长值。</p>
               <template v-if="showStarted">
                 <label class="check"><input type="checkbox" v-model="consentedProject" :true-value="show.id" false-value=""> 同意将模拟捐赠同步至我的记录</label>
                 <button type="button" :disabled="busy || consentedProject!==show.id" @click="startDonation(show,true)">为本项目模拟捐赠</button>

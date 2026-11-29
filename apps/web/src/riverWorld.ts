@@ -1,8 +1,10 @@
 import * as THREE from 'three'
-import { bridgeDistance, outfitColors, riverStations, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance } from './riverStations'
+import { bridgeDistance, outfitColors, riverStations, seatsPerSection, stageDistance, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance, type StagePerformer } from './riverStations'
 import { buildScenery, riverX } from './riverScenery'
-import { danceBeatSeconds } from './riverDanceAudio'
-import { bridgeCenter, bridgeEnd, bridgeRise, buildFundraisingStage, stageSeat } from './fundraisingStage3d'
+import { danceBeatSeconds, stageTrack } from './riverDanceAudio'
+import { bridgeCenter, bridgeContains, bridgeEnd, bridgeLane, bridgeRise, buildFundraisingStage, chairDepth, chairHeight,
+  chairWidth, backstage, frontAisle, nearestAisle, performerSpot, performStageAct, rampBase, rampTop,
+  stageEntrance, stageSeat, stageSurface, venueX } from './fundraisingStage3d'
 import type { FundraisingShow } from './riverStations'
 
 type FeedingEffect = { delta: number; promoted: boolean }
@@ -251,7 +253,10 @@ export function createRiverWorld(
   const pig = makePig()
   pig.root.position.set(riverX(4) + 7.2, 0.085, -4)
   pig.root.rotation.y = 0.36
-  pig.root.scale.setScalar(1.42)
+  const walkingScale=1.42
+  const dimensions=new THREE.Box3().setFromObject(pig.root).getSize(new THREE.Vector3())
+  const sittingScale=Math.min(walkingScale*.9,chairWidth*.92/dimensions.x,chairDepth*.9/dimensions.z)
+  pig.root.scale.setScalar(walkingScale)
   scene.add(pig.root)
   const glintGeometry = new THREE.OctahedronGeometry(0.13)
   const glintMaterial = new THREE.MeshBasicMaterial({ color: 0xffcf81, fog: false })
@@ -353,56 +358,131 @@ export function createRiverWorld(
   let bank=1
   let crossing=false
   let seated:number|undefined
-  const waypoints:{x:number;z:number;across?:number;seat?:boolean}[]=[]
+  let performer:StagePerformer|undefined
+  let stageShow:FundraisingShow|undefined
+  let closeup=false
+  let cast:StagePerformer[]=[]
+  let leavingSeat:number|undefined
+  let stageTransit=false
+  const waypoints:{x:number;z:number;across?:number;exact?:boolean;walk?:boolean}[]=[]
+  function allowed(x:number,z:number) {
+    const current=pig.root.position
+    const deck=bridgeContains(current.x,current.z)
+    if (deck && Math.abs(x-bridgeCenter)<bridgeEnd)
+      return {x,z:THREE.MathUtils.clamp(z,-bridgeDistance-bridgeLane,-bridgeDistance+bridgeLane)}
+    if (bridgeContains(x,z) && Math.abs(current.z+bridgeDistance)<=bridgeLane)
+      return {x,z}
+    const distance=bank===1?Math.max(0,-z):-z
+    const center=riverX(distance)
+    const side=deck ? Math.sign(x-bridgeCenter)||bank : bank
+    const point={x:THREE.MathUtils.clamp(x,center+(side===1?3.95:-34),center+(side===1?9.1:-3.95)),z:-distance}
+    const blocked=(x:number,z:number)=>venue.blocked(x,z,leavingSeat??seated,stageTransit)
+    if(side===1 || !blocked(point.x,point.z)) return point
+    if(!blocked(current.x,point.z)) return {x:current.x,z:point.z}
+    if(!blocked(point.x,current.z)) return {x:point.x,z:current.z}
+    return {x:current.x,z:current.z}
+  }
+  function updateBank() {
+    const {x,z}=pig.root.position
+    if(!bridgeContains(x,z)) bank=x>=riverX(-z)?1:-1
+  }
   function aim(x: number, z: number) {
-    const distance = Math.max(0,-z)
-    const center = riverX(distance)
-    target.set(THREE.MathUtils.clamp(x,center+(bank===1?3.95:-12),center+(bank===1?9.1:-3.95)),.085,-distance)
+    const point=allowed(x,z)
+    target.set(point.x,.085,point.z)
     if (paused) {
       pig.root.rotation.y = Math.atan2(target.x - pig.root.position.x, target.z - pig.root.position.z)
       pig.root.position.copy(target)
+      updateBank()
       cameraFocus.set(target.x, target.z)
       draw(0)
     }
   }
   function advance() {
     const next=waypoints.shift()
-    if (!next) return
+    if (!next) {
+      leavingSeat=undefined
+      stageTransit=false
+      return
+    }
     crossing=next.across!==undefined
-    if (crossing) bank=next.across!
-    flight=!crossing
-    if (crossing || next.seat) target.set(next.x,.085,next.z)
+    flight=!crossing && !next.walk
+    if (crossing || next.exact) target.set(next.x,.085,next.z)
     else aim(next.x,next.z)
     if (paused) {
       pig.root.position.copy(target)
+      updateBank()
       cameraFocus.set(target.x,target.z)
       crossing=false
       advance()
     }
   }
-  function route(destination:RiverStop,seat?:number) {
+  function route(destination:RiverStop,seat?:number,preview?:{x:number;z:number}) {
     const stop=riverStations.find(item=>item.id===destination)!
     const side=destination==='stage'?-1:1
     waypoints.length=0
     held.set(0,0)
-    if (crossing) waypoints.push({x:bridgeCenter+side*bridgeEnd,z:-bridgeDistance,across:side})
+    const current=pig.root.position
+    const leavingStage=stageSurface(current.x,current.z)>.2
+    stageTransit=Boolean(leavingStage || (destination==='stage' && performer))
+    if(leavingStage && (!performer || destination!=='stage')) {
+      waypoints.push({x:current.x,z:backstage,walk:true,exact:true},
+        {x:rampTop.x,z:backstage,walk:true,exact:true}, {...rampTop,walk:true,exact:true},
+        {...rampBase,walk:true,exact:true})
+    }
+    const oldSeat=leavingSeat===undefined?undefined:stageSeat(leavingSeat)
+    if(oldSeat) waypoints.push({x:oldSeat.x,z:nearestAisle(oldSeat.z-1.8),walk:true,exact:true})
+    const outsideWest=crossing || bridgeContains(current.x,current.z) || bank===1
+    if (crossing || bridgeContains(pig.root.position.x,pig.root.position.z)) waypoints.push({x:bridgeCenter+side*(bridgeEnd+.08),z:-bridgeDistance,across:side})
     else if (side!==bank) waypoints.push(
       {x:bridgeCenter+bank*bridgeEnd,z:-bridgeDistance},
-      {x:bridgeCenter+side*bridgeEnd,z:-bridgeDistance,across:side},
+      {x:bridgeCenter+side*(bridgeEnd+.08),z:-bridgeDistance,across:side},
     )
-    const end=seat===undefined?{x:riverX(stop.distance)+side*7.2,z:-stop.distance}:stageSeat(seat)
-    waypoints.push({...end,seat:seat!==undefined})
+    if(destination==='stage' && (seat!==undefined || performer || preview)) {
+      if(outsideWest) waypoints.push(stageEntrance)
+      else if(leavingStage) waypoints.push({x:rampBase.x,z:frontAisle})
+      else if(current.z<frontAisle) {
+        if(current.z<backstage-1.7) waypoints.push({x:stageEntrance.x,z:current.z})
+        const x=current.x<venueX?rampBase.x:stageEntrance.x
+        waypoints.push({x,z:frontAisle})
+      } else {
+        const gap=nearestAisle(oldSeat?oldSeat.z-1.8:current.z)
+        waypoints.push({x:current.x,z:gap},{x:venueX,z:gap})
+      }
+      if(performer) {
+        const spot=performerSpot(performer.slot)
+        waypoints.push({x:venueX,z:frontAisle},{x:rampBase.x,z:frontAisle},
+          {...rampBase,exact:true,walk:true},{...rampTop,exact:true,walk:true},
+          {x:rampTop.x,z:backstage,exact:true,walk:true},{x:spot.x,z:backstage,exact:true,walk:true},
+          {...spot,exact:true,walk:true})
+      } else {
+        const point=seat===undefined?preview!:stageSeat(seat)
+        const aisle=nearestAisle(seat===undefined?point.z:point.z-1.8)
+        waypoints.push({x:venueX,z:aisle},{x:point.x,z:aisle},{...point,exact:true,walk:true})
+      }
+    } else waypoints.push(destination==='stage'?stageEntrance:{x:riverX(stop.distance)+side*7.2,z:-stop.distance})
     advance()
     if(paused) draw(0)
   }
   function visit(id: RiverStop) {
     activeStation = id
+    venue.cast(cast,id==='stage'?performer?.slot:undefined)
     route(id,id==='stage'?seated:undefined)
   }
   function interact() {
     greeting = 1
     onInteraction()
     if (paused) draw(0)
+  }
+  function manualMovement() {
+    if (feeding || leavingSeat!==undefined || stageTransit && stageSurface(pig.root.position.x,pig.root.position.z)>.2 ||
+        (activeStation==='stage' && (seated!==undefined || performer))) return false
+    if (flight || crossing || waypoints.length) target.copy(pig.root.position)
+    waypoints.length=0
+    leavingSeat=undefined
+    stageTransit=false
+    flight=false
+    crossing=false
+    return true
   }
   function tap(clientX: number, clientY: number) {
     const box = renderer.domElement.getBoundingClientRect()
@@ -417,13 +497,20 @@ export function createRiverWorld(
       return
     }
     if (object && object.distance < (pigHit?.distance ?? Infinity)) {
-      onTarget(object.object.userData.target as RiverTarget)
+      const picked=object.object.userData.target as RiverTarget
+      if(picked.kind==='bridge') {
+        if(manualMovement()) {
+          const z=THREE.MathUtils.clamp(object.point.z,-bridgeDistance-bridgeLane,-bridgeDistance+bridgeLane)
+          if(!bridgeContains(pig.root.position.x,pig.root.position.z) && Math.abs(pig.root.position.z+bridgeDistance)>bridgeLane) {
+            waypoints.push({x:object.point.x,z,across:bank})
+            aim(bridgeCenter+bank*(bridgeEnd+.08),z)
+          } else aim(object.point.x,z)
+        }
+      } else onTarget(picked)
       return
     }
     if (pigHit) { interact(); return }
-    if (crossing || waypoints.length || (activeStation==='stage' && seated!==undefined)) return
-    flight = false
-    if (raycaster.ray.intersectPlane(plane, hit)) aim(hit.x, hit.z)
+    if (manualMovement() && raycaster.ray.intersectPlane(plane, hit)) aim(hit.x, hit.z)
   }
   function placeCamera() {
     const visible = surface?.getBoundingClientRect()
@@ -432,17 +519,23 @@ export function createRiverWorld(
     const width = visible?.width || full.width
     const height = visible?.height || full.height
     const narrow = width < 500
-    const scale = narrow ? Math.min(height / 12.5, width / 17.6) : Math.max(height / 14, width / 25)
-    const centerX = visible ? visible.left + width * (narrow ? 0.62 : 0.69) - full.left : full.width * 0.68
+    const watching=activeStation==='stage' && bank===-1 && seated!==undefined && !waypoints.length &&
+      Math.abs(cameraFocus.y-stageSeat(seated).z)<2.1
+    const backRow=watching?Math.max(0,cameraFocus.y+stageDistance-8):0
+    const focus=watching && closeup
+    const baseScale=narrow?Math.min(height/12.5,width/17.6):Math.max(height/14,width/25)
+    const scale=baseScale*(focus?1.17:Math.max(.55,1-backRow*.018))
+    const centerX = visible ? visible.left + width * (narrow ? watching?.49:.62 : .69) - full.left : full.width * .68
     const centerY = visible ? visible.top + height * (narrow && activeStation==='stage'?.36:.63) - full.top : full.height * .64
     camera.left = -centerX / scale
     camera.right = (full.width - centerX) / scale
     camera.top = centerY / scale
     camera.bottom = -(full.height - centerY) / scale
-    const x = cameraFocus.x
-    const z = cameraFocus.y
+    const x=focus?venueX:THREE.MathUtils.lerp(cameraFocus.x,venueX,Math.min(.6,backRow*.037))
+    const z=focus?-stageDistance+6:cameraFocus.y-Math.min(7,backRow*.28)
     camera.position.set(x + 1.6, 8.1, z + 14)
-    camera.lookAt(x - (narrow ? 2.15 : 1), 0.75, z - 5)
+    if(focus)camera.lookAt(venueX,.95,-stageDistance)
+    else camera.lookAt(x - (narrow ? 2.15 : 1), 0.75, z - 5)
     camera.updateProjectionMatrix()
   }
   let dance:SceneDance|undefined
@@ -492,7 +585,7 @@ export function createRiverWorld(
         greeting = feeding.promoted ? 1.65 : 1
         feeding = undefined
       }
-    } else if (dt > 0 && gestureTime<=0 && held.lengthSq() && !crossing && !waypoints.length && (activeStation!=='stage' || seated===undefined)) {
+    } else if (dt > 0 && gestureTime<=0 && held.lengthSq() && manualMovement()) {
       flight = false
       aim(pig.root.position.x + held.x * 0.65, pig.root.position.z + held.y * 0.65)
     }
@@ -504,16 +597,18 @@ export function createRiverWorld(
     const distance = step.length()
     if (!feeding && distance > 0.025) {
       const speed = flight ? Math.max(4.5, distance * 2.6) : 3.9
-      pig.root.position.addScaledVector(step, Math.min(distance, dt * speed) / distance)
-      const { x, z } = pig.root.position
-      const center = riverX(-z)
-      if (!crossing) pig.root.position.x = THREE.MathUtils.clamp(x,center+(bank===1?3.95:-12),center+(bank===1?9.1:-3.95))
+      const fraction=Math.min(distance,dt*speed)/distance
+      const x=pig.root.position.x+step.x*fraction,z=pig.root.position.z+step.z*fraction
+      const point=crossing?{x,z}:allowed(x,z)
+      pig.root.position.set(point.x,.085,point.z)
+      updateBank()
       const angle = Math.atan2(step.x, step.z)
       const rotation = angle - pig.root.rotation.y
       pig.root.rotation.y += Math.atan2(Math.sin(rotation), Math.cos(rotation)) * Math.min(1, dt * 12)
     }
     if (dt>0 && distance<=.025) {
       pig.root.position.copy(target)
+      updateBank()
       crossing=false
       advance()
     }
@@ -530,14 +625,33 @@ export function createRiverWorld(
     pellets.forEach((piece, index) => { piece.visible = mealTime < 0.54 + index * 0.18 })
     pig.legs.forEach((leg, index) => { leg.rotation.x = Math.sin(time * 15 + (index === 0 || index === 3 ? 0 : Math.PI)) * gait * 0.43 })
     const performanceActive=venue.animate()
-    if (crossing) pig.character.position.y+=bridgeRise(pig.root.position.x)/pig.root.scale.y
-    if (activeStation==='stage' && seated!==undefined && distance<=.025 && !crossing && !waypoints.length) {
-      pig.character.position.y+=.28
+    const stationary=activeStation==='stage' && distance<=.025 && !crossing && !waypoints.length
+    const sitting=stationary && seated!==undefined
+    const onStage=stationary && performer
+    const chairIndex=leavingSeat??seated
+    const chair=chairIndex===undefined?undefined:stageSeat(chairIndex)
+    const chairDistance=chair?Math.hypot(chair.x-pig.root.position.x,chair.z-pig.root.position.z):Infinity
+    const chairBlend=1-THREE.MathUtils.smoothstep(chairDistance,.38,2.15)
+    const visibleScale=THREE.MathUtils.lerp(walkingScale,sittingScale,chairBlend)
+    pig.root.scale.setScalar(visibleScale)
+    pig.character.rotation.z=0
+    if (bridgeContains(pig.root.position.x,pig.root.position.z)) pig.character.position.y+=bridgeRise(pig.root.position.x)/walkingScale
+    const surfaceLift=stageSurface(pig.root.position.x,pig.root.position.z)-.085
+    pig.character.position.y+=(surfaceLift+(chairHeight-.085)*chairBlend)/visibleScale
+    if (sitting) {
       pig.root.rotation.y=Math.PI
       if(performanceActive) {
         pig.head.rotation.z=Math.sin(time*7)*.26
         pig.head.rotation.x=Math.cos(time*7)*.15
       }
+    }
+    if(onStage) {
+      const elapsed=stageShow?(Date.now()-Date.parse(stageShow.startsAt))/1000:0
+      const tempo=stageShow?stageTrack(stageShow.id,Math.min(2,Math.max(0,Math.floor(elapsed/60)))).beat:.5
+      const beat=(elapsed%60)*2*Math.PI/tempo
+      performStageAct(pig,performanceActive?onStage.act:undefined,beat+onStage.slot*.75)
+      pig.character.position.y+=surfaceLift/visibleScale
+      pig.root.rotation.y=0
     }
     greetingGlints.forEach((glint, index) => {
       glint.visible = greeting > 0
@@ -554,7 +668,7 @@ export function createRiverWorld(
     const follow = Math.min(1, dt * (flight ? 8 : 5))
     cameraFocus.x = THREE.MathUtils.lerp(cameraFocus.x, pig.root.position.x, follow)
     cameraFocus.y = THREE.MathUtils.lerp(cameraFocus.y, pig.root.position.z, follow)
-    scenery.animate(time,dt,-cameraFocus.y)
+    scenery.animate(time,dt,closeup && activeStation==='stage' && seated!==undefined?stageDistance:-cameraFocus.y)
     gestureTime=Math.max(0,gestureTime-dt*.82)
     const actionWave=Math.sin(gestureTime*Math.PI)
     pig.character.position.z=0
@@ -675,7 +789,7 @@ export function createRiverWorld(
   frame = requestAnimationFrame(tick)
   return {
     move(x: number, z: number) {
-      if (crossing || waypoints.length || (activeStation==='stage' && seated!==undefined)) return
+      if (!manualMovement()) return
       danceFollowing = false
       flight = false
       if (!feeding && gestureTime<=0) aim(target.x + x * 0.63, target.z + z * 0.63)
@@ -687,14 +801,43 @@ export function createRiverWorld(
     wear: pig.wear,
     perform,
     dance(value?:SceneDance) { if (dance?.id!==value?.id) danceFollowing=false; dance=value },
-    performance(value?:FundraisingShow) { venue.show(value); if(paused) draw(0) },
-    seats(occupied:number[],seat?:number) {
-      venue.seats(occupied)
+    performance(value?:FundraisingShow) { stageShow=value;venue.show(value); if(paused) draw(0) },
+    closeup(value:boolean) { closeup=value; if(paused) draw(0) },
+    cast(people:StagePerformer[],slot?:number) {
+      const old=performer
+      cast=people
+      performer=people.find(person=>person.slot===slot)
+      venue.cast(people,activeStation==='stage'?performer?.slot:undefined)
+      if(activeStation==='stage' && old?.slot!==performer?.slot) route('stage',seated)
+    },
+    seats(occupied:number[],page:number,seat?:number) {
+      venue.seats(occupied,page)
       if(seat===seated) return
+      if(activeStation==='stage' && seated!==undefined && seat===undefined) {
+        const previous=stageSeat(seated)
+        if(pig.root.position.distanceToSquared(new THREE.Vector3(previous.x,.085,previous.z))<4) leavingSeat=seated
+      }
       seated=seat
       if(activeStation==='stage' && seat!==undefined) route('stage',seat)
+      else if(leavingSeat!==undefined) {
+        const point=stageSeat(leavingSeat)
+        waypoints.length=0
+        waypoints.push({x:point.x,z:nearestAisle(point.z-1.8),exact:true,walk:true})
+        advance()
+      }
     },
-    location: () => ({distance:-pig.root.position.z,offset:pig.root.position.x-riverX(-pig.root.position.z)}),
+    viewSection(page:number) {
+      if(activeStation!=='stage' || seated!==undefined || performer) return
+      const aisle=stageSeat(page*seatsPerSection+1)
+      route('stage',undefined,{x:venueX,z:nearestAisle(aisle.z-1.8)})
+    },
+    location() {
+      const {x,z}=pig.root.position
+      const spot=performer?performerSpot(performer.slot):seated===undefined?undefined:stageSeat(seated)
+      const settled=activeStation==='stage' && spot && Math.hypot(x-spot.x,z-spot.z)<.07
+      return {distance:-z,offset:x-riverX(-z),shore:bridgeContains(x,z)?'桥上':bank===1?'东岸':'西岸',
+        pose:settled?(performer?'performing':'seated'):'walking'}
+    },
     projects: scenery.projects,
     lanterns: scenery.lanterns,
     play(kind: 'WISH' | 'LAMP') { if (!paused) scenery.play(kind) },

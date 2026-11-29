@@ -344,6 +344,12 @@ body:has(.game-shell),body:has(.game-channel){
 .stage-program .action { margin-block:.65rem; }
 .stage-seats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.35rem; }
 .stage-seats button { min-height:44px; padding:.35rem; }
+.stage-seat-pages,.stage-cast { display:flex; align-items:center; justify-content:space-between; gap:.4rem; margin-block:.65rem; }
+.stage-seat-pages span { font-size:.82rem; color:#c9d8e7; }
+.stage-seat-pages button,.stage-cast button { padding:.5rem .65rem; min-height:44px; white-space:nowrap; }
+.stage-cast { align-items:end; }
+.stage-cast .field { flex:1; min-width:0; }
+.stage-cast select { width:100%; }
 .stage-reward { max-width:calc(100% - 2rem); border:1px solid #8cd5cb; border-radius:1rem; background:#17283d; color:#ecf7ff; padding:1.5rem; }
 .stage-reward strong { color:#a4f8dc; font-size:1.9em; }
 .stage-reward::backdrop { background:#101929cc; }

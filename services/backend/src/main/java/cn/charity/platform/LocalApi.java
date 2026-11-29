@@ -61,6 +61,7 @@ public class LocalApi {
     public record AmountInput(String amountFen) {}
     public record StatusInput(String status) {}
     public record SeatInput(Integer seat) {}
+    public record ActInput(String act) {}
 
     @GetMapping("/api/v1/stage/shows")
     List<FundraisingShows.Show> shows() { return shows.shows(); }
@@ -85,6 +86,18 @@ public class LocalApi {
     @PostMapping("/api/v1/stage/shows/{id}/reward")
     Map<String,Integer> showReward(@PathVariable UUID id,HttpServletRequest request) {
         return Map.of("points",shows.reward(sessions.require(request,"user"),id));
+    }
+
+    @PostMapping("/api/v1/stage/shows/{id}/perform")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void performShow(@PathVariable UUID id,@RequestBody ActInput input,HttpServletRequest request) {
+        shows.perform(sessions.require(request,"user"),id,input.act());
+    }
+
+    @PostMapping("/api/v1/stage/shows/{id}/backstage")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void leaveShowStage(@PathVariable UUID id,HttpServletRequest request) {
+        shows.leaveStage(sessions.require(request,"user"),id);
     }
 
     private UUID rosterAdmin(HttpServletRequest request) {

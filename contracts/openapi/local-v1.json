@@ -110,12 +110,63 @@
                         "integer",
                         "null"
                       ]
+                    },
+                    "capacity": {
+                      "type": "integer",
+                      "minimum": 32
+                    },
+                    "performers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slot": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 2
+                          },
+                          "nickname": {
+                            "type": "string"
+                          },
+                          "outfit": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "act": {
+                            "type": "string",
+                            "enum": [
+                              "SING",
+                              "DANCE",
+                              "ACROBAT"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slot",
+                          "nickname",
+                          "outfit",
+                          "act"
+                        ]
+                      }
+                    },
+                    "performerSlot": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 2
                     }
                   },
                   "required": [
                     "occupied",
                     "seat",
-                    "reward"
+                    "reward",
+                    "capacity",
+                    "performers",
+                    "performerSlot"
                   ]
                 }
               }
@@ -155,7 +206,7 @@
                   "seat": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 15
+                    "description": "从 0 起算，必须小于本场 audience.capacity"
                   }
                 },
                 "required": [
@@ -6658,6 +6709,97 @@
           },
           "409": {
             "description": "条目当前不可撤销"
+          }
+        }
+      }
+    },
+    "/api/v1/stage/shows/{id}/perform": {
+      "post": {
+        "operationId": "joinShowPerformers",
+        "summary": "上台表演或更换节目",
+        "tags": [
+          "星河大舞台"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "409": {
+            "description": "当前状态冲突"
+          },
+          "422": {
+            "description": "输入不符合规则"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "act": {
+                    "type": "string",
+                    "enum": [
+                      "SING",
+                      "DANCE",
+                      "ACROBAT"
+                    ]
+                  }
+                },
+                "required": [
+                  "act"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stage/shows/{id}/backstage": {
+      "post": {
+        "operationId": "leaveShowPerformers",
+        "summary": "退出表演位置",
+        "tags": [
+          "星河大舞台"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "409": {
+            "description": "当前状态冲突"
+          },
+          "422": {
+            "description": "输入不符合规则"
           }
         }
       }

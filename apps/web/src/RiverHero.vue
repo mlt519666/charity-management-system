@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { riverStations, type RiverObject, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance, type FundraisingShow } from './riverStations'
+import { riverStations, type RiverObject, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance, type FundraisingShow, type StagePerformer } from './riverStations'
 
 const props = defineProps<{
   stop: RiverStop
@@ -16,6 +16,10 @@ const props = defineProps<{
   show?: FundraisingShow
   seats?: number[]
   seat?: number
+  section?: number
+  closeup?: boolean
+  cast?: StagePerformer[]
+  performerSlot?: number
 }>()
 const emit = defineEmits<{ open: [target: RiverTarget]; feed: [] }>()
 const canvasHost = ref<HTMLDivElement>()
@@ -26,6 +30,8 @@ const unavailable = ref(false)
 const activity = ref('')
 const hints = ref<{label:string;x:number;y:number}[]>([])
 const activeDirection = ref('')
+const shore=ref('')
+const pose=ref('')
 const station = computed(() => riverStations.find(item => item.id === props.stop))
 const directions = [
   { key: 'ArrowUp', title: '向前走', icon: '↑', x: 0, z: -1 },
@@ -36,6 +42,7 @@ const directions = [
 let world: ReturnType<typeof import('./riverWorld').createRiverWorld> | undefined
 let disposed = false
 let noticeTimer: number | undefined
+let shoreTimer: number | undefined
 let pointer: { id: number; x: number; y: number } | undefined
 let controlPointer: number | undefined
 
@@ -94,9 +101,12 @@ watch(() => props.peers, items => world?.peers(items ?? []))
 watch(() => props.outfit, outfit => world?.wear(outfit))
 watch(() => props.dance, dance => world?.dance(dance))
 watch(() => props.show, show => world?.performance(show))
-watch(() => [props.seats,props.seat] as const, ([seats,seat]) => world?.seats(seats??[],seat))
+watch(() => props.closeup, value=>world?.closeup(Boolean(value)))
+watch(() => [props.seats,props.section,props.seat] as const, ([seats,section,seat]) => world?.seats(seats??[],section??0,seat))
+watch(() => [props.cast,props.performerSlot] as const, ([cast,slot])=>world?.cast(cast??[],slot))
 defineExpose({
   location: () => world?.location(),
+  viewSection: (page:number) => world?.viewSection(page),
   nearby: (id:string) => world?.nearby(id) ?? false,
   perform: (action:RiverPeer['gesture'], id:string, delay?:number) => world?.perform(action,id,delay),
   announce,
@@ -138,7 +148,14 @@ onMounted(async () => {
     world.wear(props.outfit)
     world.dance(props.dance)
     world.performance(props.show)
-    world.seats(props.seats??[],props.seat)
+    world.closeup(Boolean(props.closeup))
+    world.seats(props.seats??[],props.section??0,props.seat)
+    world.cast(props.cast??[],props.performerSlot)
+    shoreTimer=window.setInterval(()=>{
+      const position=world?.location()
+      shore.value=position?.shore??''
+      pose.value=position?.pose??''
+    },150)
     if (props.stop !== 'home') world.visit(props.stop)
     document.addEventListener('visibilitychange', updateMotion)
     window.addEventListener('blur', releaseControl)
@@ -153,6 +170,7 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', updateMotion)
   window.removeEventListener('blur', releaseControl)
   window.clearTimeout(noticeTimer)
+  window.clearInterval(shoreTimer)
   world?.dispose()
 })
 </script>
@@ -164,7 +182,7 @@ onUnmounted(() => {
   <aside v-if="!ambient" class="river-rail" aria-label="星河互动场景">
     <div class="river-view">
       <div
-        ref="surface" class="river-viewport" data-testid="river-scene"
+        ref="surface" class="river-viewport" data-testid="river-scene" :data-stage-pose="stop==='stage'?pose:undefined"
         :tabindex="loaded && !unavailable ? 0 : -1"
         role="region" aria-label="3D 星河场景，方向键移动小猪，按回车互动"
         @keydown="handleKey" @pointerdown="beginTap" @pointerup="finishTap" @pointercancel="pointer = undefined"
@@ -173,7 +191,7 @@ onUnmounted(() => {
         :style="{left:hint.x+'px',top:hint.y+'px'}">{{ hint.label }}</span>
       <div class="river-place">
         <span aria-hidden="true">{{ station?.icon }}</span>
-        <div><span>LINK星河</span><strong>{{ station?.landmark }}</strong></div>
+        <div><span>LINK星河<template v-if="stop==='stage' && shore"> · {{shore}}</template></span><strong>{{ station?.landmark }}</strong></div>
       </div>
       <slot />
       <p v-if="activity" class="river-reaction" role="status">{{ activity }}</p>

@@ -2,6 +2,7 @@ package cn.charity.platform;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.context.annotation.Profile;
@@ -16,9 +17,11 @@ public class FundraisingShows {
     private final JdbcClient db;
     public FundraisingShows(JdbcClient db) { this.db=db; }
     public record Show(String id,String title,OffsetDateTime startsAt,OffsetDateTime endsAt,boolean open) {}
-    public record Audience(List<Integer> occupied,Integer seat,Integer reward) {}
+    public record Performer(int slot,String nickname,String outfit,String act) {}
+    public record Audience(List<Integer> occupied,Integer seat,Integer reward,int capacity,
+                           List<Performer> performers,Integer performerSlot) {}
     record Seat(Integer seat,Integer reward) {}
-    record State(boolean started,boolean ended,boolean open) {}
+    record State(boolean ended,boolean open) {}
 
     public List<Show> shows() {
         return db.sql("""
@@ -37,22 +40,72 @@ public class FundraisingShows {
             .param("id",id).param("user",user.toString()).query(Seat.class).optional().orElse(new Seat(null,null));
         var occupied=db.sql("SELECT seat FROM show_attendance WHERE project_id=:id ORDER BY seat")
             .param("id",id).query(Integer.class).list();
-        return new Audience(occupied,own.seat(),own.reward());
+        var performers=db.sql("""
+            SELECT s.slot,u.nickname,p.worn_outfit outfit,s.act FROM show_performer s
+            JOIN app_user u ON u.id=s.user_id JOIN pig p ON p.user_id=s.user_id
+            WHERE s.project_id=:id ORDER BY s.slot
+            """).param("id",id).query(Performer.class).list();
+        var performerSlot=performerSlot(user,id);
+        return new Audience(occupied,own.seat(),own.reward(),capacity(occupied.size(),occupied.isEmpty()?0:occupied.getLast()),
+            performers,performerSlot);
+    }
+
+    private static int capacity(int attendees,int lastSeat) {
+        return 16*Math.max(2+attendees/16,1+lastSeat/16);
+    }
+
+    private Integer performerSlot(UUID user,String id) {
+        return db.sql("SELECT slot FROM show_performer WHERE project_id=:id AND user_id=:user")
+            .param("id",id).param("user",user.toString()).query(Integer.class).optional().orElse(null);
     }
 
     @Transactional
     public void sit(UUID user,UUID project,Integer seat) {
-        if (seat==null || seat<0 || seat>15) throw ApiException.invalid("SHOW_SEAT","请选择有效座位");
         String id=project.toString();
         var state=state(id);
         if (!state.open() || state.ended()) throw ApiException.conflict("SHOW_CLOSED","本场演出已停止入座");
-        if (audience(user,project).seat()!=null) return;
+        var audience=audience(user,project);
+        if (seat==null || seat<0 || seat>=audience.capacity()) throw ApiException.invalid("SHOW_SEAT","请选择当前开放的座位");
+        if (audience.performerSlot()!=null) throw ApiException.conflict("SHOW_ON_STAGE","请先下台再入座");
+        if (audience.seat()!=null) return;
         try {
             db.sql("INSERT INTO show_attendance(project_id,user_id,seat) VALUES(:id,:user,:seat)")
                 .param("id",id).param("user",user.toString()).param("seat",seat).update();
         } catch (DuplicateKeyException taken) {
             throw ApiException.conflict("SHOW_SEAT_TAKEN","此座位已有观众，请换一个座位");
         }
+    }
+
+    @Transactional
+    public void perform(UUID user,UUID project,String act) {
+        if (act==null || !Set.of("SING","DANCE","ACROBAT").contains(act))
+            throw ApiException.invalid("SHOW_ACT","请选择唱歌、跳舞或杂技");
+        String id=project.toString();
+        var state=state(id);
+        if (!state.open() || state.ended()) throw ApiException.conflict("SHOW_CLOSED","本场演出已停止报名");
+        var audience=audience(user,project);
+        if (audience.seat()!=null) throw ApiException.conflict("SHOW_SEATED","请先离座再上台");
+        var own=audience.performerSlot();
+        if (own!=null) {
+            db.sql("UPDATE show_performer SET act=:act WHERE project_id=:id AND user_id=:user")
+                .param("act",act).param("id",id).param("user",user.toString()).update();
+            return;
+        }
+        for(int slot=0;slot<3;slot++) {
+            int candidate=slot;
+            if (audience.performers().stream().anyMatch(other->other.slot()==candidate)) continue;
+            db.sql("INSERT INTO show_performer(project_id,user_id,slot,act) VALUES(:id,:user,:slot,:act)")
+                .param("id",id).param("user",user.toString()).param("slot",slot).param("act",act).update();
+            return;
+        }
+        throw ApiException.conflict("SHOW_CAST_FULL","台上三个位置已满，有人下台后可再加入");
+    }
+
+    @Transactional
+    public void leaveStage(UUID user,UUID project) {
+        state(project.toString());
+        db.sql("DELETE FROM show_performer WHERE project_id=:id AND user_id=:user")
+            .param("id",project.toString()).param("user",user.toString()).update();
     }
 
     @Transactional
@@ -87,7 +140,7 @@ public class FundraisingShows {
 
     private State state(String id) {
         return db.sql("""
-            SELECT s.starts_at<=NOW(6) started,s.ends_at<=NOW(6) ended,p.fundraise_status='OPEN' open
+            SELECT s.ends_at<=NOW(6) ended,p.fundraise_status='OPEN' open
             FROM fundraising_show s JOIN project p ON p.id=s.project_id WHERE s.project_id=:id FOR UPDATE OF s
             """).param("id",id).query(State.class).optional().orElseThrow(ApiException::missing);
     }

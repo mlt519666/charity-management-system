@@ -1,5 +1,6 @@
 export const bridgeDistance=120
 export const stageDistance=131
+export const stageVenueX=-17
 
 export const riverStations = [
   { id: 'home', name: '小猪家园', landmark: '薄荷河源', icon: '⌂', distance: 4 },
@@ -18,6 +19,7 @@ export type RiverTarget =
   | { kind: 'station'; id: RiverStop }
   | { kind: 'project' | 'lantern' | 'peer'; id: string }
   | { kind: 'seat'; id: string }
+  | { kind: 'bridge'; id: string }
 export type RiverObject = { id: string; label: string }
 
 export function riverStop(hash: string): RiverStop {
@@ -48,3 +50,16 @@ export type Wardrobe = {owned:string[];worn:string;available:number;catalog:stri
 export type RiverDance = { id:string; leaderId:string; nickname:string; durationMs:number; remainingMs:number; members:string[] }
 export type SceneDance = RiverDance & { selfId:string; ends:number }
 export type FundraisingShow = {id:string;title:string;startsAt:string;endsAt:string;open:boolean}
+export const stageActs=[{id:'SING',name:'唱歌'},{id:'DANCE',name:'跳舞'},{id:'ACROBAT',name:'杂技'}] as const
+export type StageAct=typeof stageActs[number]['id']
+export type StagePerformer={slot:number;nickname:string;outfit:string|null;act:StageAct}
+export const seatsPerSection=16
+export const seatName=(index:number)=>{
+  let row=Math.floor(index/4)+1
+  let name=''
+  while(row>0) {
+    name=String.fromCharCode(65+(row-1)%26)+name
+    row=Math.floor((row-1)/26)
+  }
+  return name+(index%4+1)
+}
