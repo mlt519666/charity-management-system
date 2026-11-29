@@ -1,3 +1,6 @@
+export const bridgeDistance=120
+export const stageDistance=131
+
 export const riverStations = [
   { id: 'home', name: '小猪家园', landmark: '薄荷河源', icon: '⌂', distance: 4 },
   { id: 'privacy', name: '隐私与成长', landmark: '青玉石', icon: '◆', distance: 4 },
@@ -7,12 +10,14 @@ export const riverStations = [
   { id: 'wish', name: '许愿树', landmark: '萤火林', icon: '♧', distance: 87 },
   { id: 'lantern', name: '河灯', landmark: '流光水湾', icon: '◇', distance: 117 },
   { id: 'timeline', name: '捐赠记录', landmark: '善意小船', icon: '≋', distance: 147 },
+  { id: 'stage', name: '大舞台', landmark: '星河剧场', icon: '♫', distance: stageDistance-3 },
 ] as const
 
 export type RiverStop = typeof riverStations[number]['id']
 export type RiverTarget =
   | { kind: 'station'; id: RiverStop }
   | { kind: 'project' | 'lantern' | 'peer'; id: string }
+  | { kind: 'seat'; id: string }
 export type RiverObject = { id: string; label: string }
 
 export function riverStop(hash: string): RiverStop {
@@ -42,3 +47,4 @@ export const outfitColors = [{id:'mint',name:'雾松绿',hex:0x66cdb3},{id:'plum
 export type Wardrobe = {owned:string[];worn:string;available:number;catalog:string[]}
 export type RiverDance = { id:string; leaderId:string; nickname:string; durationMs:number; remainingMs:number; members:string[] }
 export type SceneDance = RiverDance & { selfId:string; ends:number }
+export type FundraisingShow = {id:string;title:string;startsAt:string;endsAt:string;open:boolean}

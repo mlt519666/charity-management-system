@@ -135,7 +135,7 @@ onMounted(() => run(async () => {
 <template>
   <div class="shell star-workbench">
     <WorkbenchSky />
-    <header><strong class="brand">组织工作台 · 本地演示</strong><RoleGuide role="org" /><button class="secondary" @click="signOut">退出登录</button></header>
+    <header><strong class="brand">组织工作台</strong><div class="workbench-header-actions"><RoleGuide role="org" /><button class="secondary" @click="signOut">退出登录</button></div></header>
     <main>
       <section class="hero"><BrushTitle title="LINK公益中心项目管理" />
         <nav class="star-planks" aria-label="组织端导航"><a href="#fundraising"><span>募集看板</span></a><a href="#draft"><span>项目草稿</span></a><a href="#qualifications"><span>机构认证</span></a><a href="#updates"><span>进展与结项</span></a></nav>

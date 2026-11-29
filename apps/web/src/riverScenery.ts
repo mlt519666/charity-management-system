@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { riverStations, type RiverObject, type RiverStop, type RiverTarget } from './riverStations'
+import { bridgeDistance, riverStations, stageDistance, type RiverObject, type RiverStop, type RiverTarget } from './riverStations'
 
 export const riverX = (distance: number) => 2.5 * Math.sin(distance * 0.114) + 1.4 * Math.sin(distance * 0.049)
 const reach = 28
@@ -174,6 +174,7 @@ export function buildScenery(scene: T.Scene, water: T.ShaderMaterial) {
       group.add(ribbon(start,-3.6,3.6,-.29,water),ribbon(start,-18,-3.55,bankY,land),ribbon(start,3.55,18,bankY,land))
       for (let i = 0; i < 16; i++) {
         const d = start + i*1.75 + .24, side = i%2 ? 1 : -1
+        if (Math.abs(d-bridgeDistance)<1.9 || (side<0 && d>stageDistance-8 && d<stageDistance+3)) continue
         const x = riverX(d)+side*(3.68 + .16*Math.sin(i+key))
         mesh(group,stoneGeo,rock,x,.03,-d,.27+.15*Math.cos(i),.27,.25+.15*Math.sin(i))
         if (i % 2 === 1) {

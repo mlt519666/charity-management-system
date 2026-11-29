@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import RoleGuide from '../../shared/RoleGuide.vue'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ApiError, api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
 import { portalUrl, signOut } from '../../shared/sessionGate'
 import type { Handoff, Pig, Plaza, PlazaPost, Privacy, Project, Receipt } from '../../shared/api'
@@ -10,6 +10,7 @@ import RiverHero from './RiverHero.vue'
 import PigPortrait from './PigPortrait.vue'
 import PigNumber from './PigNumber.vue'
 import { playDanceTrack } from './riverDanceAudio'
+import type { FundraisingShow } from './riverStations'
 import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, type RiverDance, type SceneDance, type RiverPeer, type RiverStop, type RiverTarget, type Wardrobe } from './riverStations'
 import './game.css'
 
@@ -32,6 +33,109 @@ const outfitColor=ref('mint')
 const outfitChoice=computed(()=>outfitStyle.value+'-'+outfitColor.value)
 const outfitOwned=computed(()=>wardrobe.value?.owned.includes(outfitChoice.value))
 const river = ref<InstanceType<typeof RiverHero>>()
+type Audience={occupied:number[];seat:number|null;reward:number|null}
+const shows=ref<FundraisingShow[]>([])
+const clock=ref(Date.now())
+const showId=ref(location.hash==='#stage' ? new URLSearchParams(location.search).get('show')??'' : '')
+const audience=ref<Audience>()
+const showBusy=ref(false)
+const showError=ref('')
+const rewardDialog=ref<HTMLDialogElement>()
+const reward=ref<number>()
+const music=ref(false)
+let concertAudio:AudioContext|undefined
+let stopConcert:(()=>void)|undefined
+let nextMusic=0
+let stagePolling=false
+const offeredRewards=new Set<string>()
+const featuredShow=computed(()=>shows.value.filter(show=>show.open && Date.parse(show.endsAt)>clock.value)
+  .sort((first,second)=>Date.parse(first.startsAt)-Date.parse(second.startsAt))[0])
+const show=computed(()=>shows.value.find(item=>item.id===showId.value)??featuredShow.value)
+const showProject=computed(()=>projects.value.find(item=>item.id===show.value?.id))
+const showStarted=computed(()=>Boolean(show.value && Date.parse(show.value.startsAt)<=clock.value))
+const showEnded=computed(()=>Boolean(show.value && Date.parse(show.value.endsAt)<=clock.value))
+const showStatus=computed(()=>showEnded.value?'演出已结束':showStarted.value?'正在演出':'即将开演')
+const featuredStatus=computed(()=>featuredShow.value && Date.parse(featuredShow.value.startsAt)<=clock.value?'正在演出':'即将开演')
+const showRemaining=computed(()=>show.value ? Math.max(0, Math.ceil(
+  ((showStarted.value?Date.parse(show.value.endsAt):Date.parse(show.value.startsAt))-clock.value)/1000)) : 0)
+const showPhase=computed(()=>{
+  const elapsed=(clock.value-Date.parse(show.value?.startsAt??''))/1000
+  return elapsed<60?'小猪唱歌':elapsed<120?'小猪跳舞':'小猪杂技'
+})
+const seatName=(index:number)=>'ABCD'[Math.floor(index/4)]+(index%4+1)
+watch(()=>show.value?.id,()=>{audience.value=undefined;showError.value=''})
+watch([showEnded,audience,showBusy,stop],()=>{
+  const id=show.value?.id
+  if (stop.value!=='stage' || !id || !showEnded.value || !audience.value || audience.value.seat===null
+    || audience.value.reward!==null || showBusy.value || offeredRewards.has(id)) return
+  offeredRewards.add(id)
+  void actOnShow('reward')
+})
+watch(stop,current=>{
+  if(current!=='stage') { music.value=false; stopConcert?.(); stopConcert=undefined }
+  else void syncShows()
+})
+async function syncShows() {
+  if(stagePolling || document.hidden) return
+  stagePolling=true
+  try {
+    shows.value=await api<FundraisingShow[]>('/stage/shows')
+    if(stop.value==='stage' && !showId.value) showId.value=featuredShow.value?.id??''
+    const id=show.value?.id
+    if (stop.value==='stage' && signedIn.value && id && !showBusy.value) {
+      const result=await api<Audience>('/stage/shows/'+id+'/audience')
+      if(show.value?.id===id && !showBusy.value) audience.value=result
+    }
+  } catch(error) {
+    if(stop.value==='stage' && !showBusy.value) showError.value=errorMessage(error)
+  } finally { stagePolling=false }
+}
+async function actOnShow(action:'seat'|'leave'|'reward',seat?:number) {
+  const id=show.value?.id
+  if (!id || !signedIn.value || showBusy.value) return
+  showBusy.value=true
+  showError.value=''
+  try {
+    const result=await post<{points:number}>('/stage/shows/'+id+'/'+action,seat===undefined?undefined:{seat})
+    audience.value=await api<Audience>('/stage/shows/'+id+'/audience')
+    if(action==='reward') {
+      reward.value=result.points
+      rewardDialog.value?.showModal()
+      pig.value=await api<Pig>('/me/pig')
+    }
+  } catch(error) {
+    showError.value=errorMessage(error)
+  } finally { showBusy.value=false }
+}
+async function toggleConcert() {
+  if(music.value) {
+    music.value=false
+    stopConcert?.()
+    stopConcert=undefined
+    return
+  }
+  try {
+    concertAudio??=new AudioContext()
+    await concertAudio.resume()
+    music.value=true
+    nextMusic=0
+    concertTick()
+  } catch { showError.value='浏览器未能播放音乐，请重试。' }
+}
+function concertTick() {
+  if (!music.value || !concertAudio || document.hidden || !showStarted.value || showEnded.value) {
+    stopConcert?.()
+    stopConcert=undefined
+    nextMusic=0
+    return
+  }
+  if(clock.value<nextMusic) return
+  stopConcert?.()
+  const ms=Math.min(31_000,showRemaining.value*1000)
+  if(ms<=0)return
+  stopConcert=playDanceTrack(concertAudio,ms,ms)
+  nextMusic=clock.value+ms
+}
 const peers = ref<RiverPeer[]>([])
 type Contact = { id:string; pigNumber:string; nickname:string; username:string|null; added:boolean }
 type Interaction = { id:number; nickname:string; gesture:string; occurredAt:string }
@@ -228,10 +332,11 @@ async function enter() {
 }
 function syncStop() {
   stop.value = riverStop(location.hash)
-  panel.value = location.hash === '#login' && !signedIn.value ? 'login' : undefined
+  panel.value = stop.value==='stage'?'stage':location.hash === '#login' && !signedIn.value ? 'login' : undefined
 }
 function visit(id: RiverStop) {
-  panel.value = undefined
+  panel.value = id==='stage'?'stage':undefined
+  if(id==='stage' && stop.value!=='stage') showId.value=featuredShow.value?.id??''
   stop.value = id
   if (location.hash !== '#' + id) history.pushState(null, '', '#' + id)
 }
@@ -240,6 +345,11 @@ function open(target: RiverTarget) {
     if (target.id !== stop.value) visit(target.id)
     chosenLantern.value = ''
     panel.value = target.id
+  } else if (target.kind === 'seat') {
+    if(stop.value!=='stage') visit('stage')
+    panel.value='stage'
+    if(show.value?.open && !showEnded.value && audience.value && audience.value.seat===null)
+      void actOnShow('seat',Number(target.id))
   } else if (target.kind === 'peer') {
     peerId.value=target.id
     panel.value='peer'
@@ -266,7 +376,7 @@ async function updatePresence(gesture?:RiverPeer['gesture']) {
   }
   if (!signedIn.value || !userProfile.value?.plazaVisible || (document.hidden && !gesture)) return
   const location = river.value?.location()
-  if (!location || (pinging && !gesture)) return
+  if (!location || location.offset<3.9 || (pinging && !gesture)) return
   const profile=userProfile.value, target=peerId.value
   if (!gesture) pinging=true
   try {
@@ -309,11 +419,14 @@ function releasePost(kind: 'WISH' | 'LAMP', isPublic: boolean) {
 }
 onMounted(() => {
   locationTimer=window.setInterval(()=>{
+    clock.value=Date.now()
+    concertTick()
     if (dance.value) danceSeconds.value=Math.max(0,Math.ceil((dance.value.ends-performance.now())/1000))
     riverDistance.value=river.value?.location()?.distance ?? riverDistance.value
     closePeerIds.value=scenePeers.value.filter(peer=>river.value?.nearby(peer.id)).map(peer=>peer.id)
   },150)
   presenceTimer=window.setInterval(()=>{
+    void syncShows()
     void updatePresence()
     if (signedIn.value && panel.value==='nearby' && socialTab.value==='friends' && !busy.value && !friendsPolling) {
       friendsPolling=true
@@ -322,6 +435,7 @@ onMounted(() => {
   },1900)
   window.addEventListener('hashchange', syncStop)
   syncStop()
+  void syncShows()
   void run(async () => {
     projects.value = await api<Project[]>('/projects')
     void refreshPlaza()
@@ -336,6 +450,8 @@ onUnmounted(() => {
   window.removeEventListener('hashchange', syncStop)
   window.clearTimeout(mealTimer)
   clearDance()
+  stopConcert?.()
+  void concertAudio?.close()
   void audio?.close()
 })
 function leave() {
@@ -343,6 +459,8 @@ function leave() {
     if (userProfile.value?.plazaVisible) await post('/plaza/leave')
     await signOut()
     signedIn.value = false
+    audience.value=undefined
+    offeredRewards.clear()
     contacts.value=[]
     interactions.value=[]
     friends.value=[]
@@ -357,11 +475,12 @@ function leave() {
     consentedProject.value = ''
   })
 }
-function startDonation(project: Project) {
+function startDonation(project: Project, fromStage=false) {
   return run(async () => {
     const { consentId } = await post<{ consentId: string }>('/me/consents')
     const handoff = await post<Handoff>('/projects/' + project.id + '/channel-handoffs',
       { consentId }, crypto.randomUUID())
+    if(fromStage) sessionStorage.setItem('stage-handoff:'+handoff.handoffId,project.id)
     window.location.assign(handoff.url)
   })
 }
@@ -400,18 +519,20 @@ function progress(project: Project): number {
   <div class="shell game-shell">
     <header>
       <a class="brand game-brand" href="/"><span aria-hidden="true">✦</span>LINK公益</a>
-      <nav aria-label="后台入口"><RoleGuide v-if="signedIn" role="user" /><a :href="orgUrl">组织方</a><a :href="adminUrl">平台后台</a></nav>
+      <nav class="portal-actions" aria-label="后台入口"><RoleGuide v-if="signedIn" role="user" /><a class="portal-link" :href="orgUrl">组织方</a><a class="portal-link" :href="adminUrl">平台后台</a></nav>
     </header>
     <nav class="river-map" aria-label="沿河站点">
       <a v-for="item in riverStations" :key="item.id" :href="'#' + item.id"
-        :aria-current="stop === item.id ? 'location' : undefined" @click.prevent="visit(item.id)">
+        :aria-current="stop === item.id ? 'location' : undefined"
+        :class="{'river-stage-link':item.id==='stage' && featuredShow}" @click.prevent="visit(item.id)">
         <span aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
+        <small v-if="item.id==='stage' && featuredShow">{{ featuredStatus }}</small>
       </a>
       <button v-if="!signedIn" class="secondary" type="button" @click="panel = 'login'">登录</button>
     </nav>
     <div class="river-layout river-explore">
       <RiverHero ref="river" :stop="stop" :feeding="meal" :can-feed="canFeed" :projects="stars" :lanterns="lanterns" :peers="scenePeers" :outfit="wardrobe?.worn"
-        :effect="effect" :dance="dance" @open="open" @feed="feed">
+        :effect="effect" :dance="stop==='stage'?undefined:dance" :show="show" :seats="audience?.occupied" :seat="audience?.seat??undefined" @open="open" @feed="feed">
         <div v-if="inDance" class="river-dance-status">
           <span>正在共舞</span><strong role="timer" aria-label="共舞剩余时间">{{ danceSeconds }} 秒</strong>
         </div>
@@ -423,14 +544,14 @@ function progress(project: Project): number {
           </div>
         </div>
       </RiverHero>
-      <main :class="{ 'river-sheet-open': panel }">
+      <main :class="{ 'river-sheet-open': panel, 'river-stage-panel':panel==='stage' }">
         <div v-if="!panel" class="river-guide">
           <strong>{{ currentStation.landmark }}</strong>
           <button type="button" @click="open({kind:'station', id:stop})">打开{{ currentStation.name }}</button>
           <button v-if="stop === 'home'" class="secondary" type="button" @click="open({kind:'station', id:'privacy'})">隐私与成长</button>
           <button v-if="stop === 'home'" class="secondary" type="button" @click="open({kind:'station', id:'receipts'})">票据与工单</button>
         </div>
-        <div v-else-if="panel !== 'nearby'" class="river-sheet-heading">
+        <div v-else-if="panel !== 'nearby' && panel!=='stage'" class="river-sheet-heading">
           <button class="secondary" type="button" aria-label="关闭内容，回到河岸" @click="panel = undefined">回到河岸 ×</button>
         </div>
         <p v-if="failure" class="error" role="alert">{{ failure }}</p>
@@ -441,6 +562,46 @@ function progress(project: Project): number {
             {{ dance?'加入'+dance.nickname+'的共舞':'发起共舞' }}
           </button>
         </div>
+        <section v-if="panel==='stage'" class="card stage-program" aria-labelledby="stage-title">
+          <div class="stage-heading">
+            <h2 id="stage-title">星河大舞台</h2>
+            <button type="button" class="secondary" @click="panel=undefined">收起节目单</button>
+          </div>
+          <p class="small muted">从拱桥走到对岸后，可在 3D 场景点椅子，也可从下方选择座位。</p>
+          <label v-if="shows.length>1" class="field">选择场次
+            <select v-model="showId"><option v-for="entry in shows" :key="entry.id" :value="entry.id">{{entry.title}} · {{chinaDateTime(entry.startsAt)}}</option></select>
+          </label>
+          <p v-if="!show" class="muted">暂无演出。获批的项目公开募捐后会安排演出。</p>
+          <template v-else>
+            <h3>{{show.title}}</h3>
+            <p>{{showStatus}}<template v-if="!showEnded"> · {{showStarted?showPhase+'，剩余':'距离开演'}} {{showRemaining}} 秒</template></p>
+            <p v-if="showError" class="error" role="alert">{{showError}}</p>
+            <a v-if="!signedIn" href="/?identity=user">登录后入座并领取成长值</a>
+            <template v-else-if="audience">
+              <template v-if="!showEnded">
+                <p v-if="audience.seat!==null" class="notice">已入座 · {{seatName(audience.seat)}}</p>
+                <div v-else-if="show.open" class="stage-seats" role="group" aria-label="选择观众席">
+                  <button v-for="index in 16" :key="index" type="button" class="secondary"
+                    :title="audience.occupied.includes(index-1)?'已占用':'可入座'"
+                    :disabled="showBusy || audience.occupied.includes(index-1)" @click="actOnShow('seat',index-1)">{{seatName(index-1)}}</button>
+                </div>
+                <div class="action">
+                  <button type="button" class="secondary" :aria-pressed="music" @click="toggleConcert">{{music?'关闭音乐':'开启演出音乐'}}</button>
+                  <button v-if="audience.seat!==null" type="button" class="secondary" :disabled="showBusy" @click="actOnShow('leave')">离座</button>
+                </div>
+              </template>
+              <template v-else-if="audience.seat!==null">
+                <button v-if="audience.reward===null" type="button" :disabled="showBusy" @click="actOnShow('reward')">领取观演成长值</button>
+                <p v-else class="notice">本场已获得 {{audience.reward}} 点成长值。</p>
+              </template>
+            </template>
+            <template v-if="showProject && show.open && !showEnded && signedIn">
+              <p class="small muted">观演免费。入座观众可领取 1–100 点成长值。本场模拟捐赠可提高抽中较高成长值的机会。</p>
+              <label class="check"><input type="checkbox" v-model="consentedProject" :true-value="showProject.id" false-value=""> 同意将模拟捐赠同步至我的记录</label>
+              <button type="button" :disabled="busy || consentedProject!==showProject.id" @click="startDonation(showProject,true)">为本项目模拟捐赠</button>
+            </template>
+          </template>
+        </section>
         <section v-if="panel === 'nearby'" class="card river-social">
           <div class="river-social-heading">
             <h2>附近小猪</h2>
@@ -637,5 +798,8 @@ function progress(project: Project): number {
         @open-lantern="id => open({kind:'lantern',id})" @privacy-changed="syncPrivacy" />
     </main>
     </div>
+    <dialog ref="rewardDialog" class="stage-reward">
+      <form method="dialog"><h2>观演奖励</h2><p>小猪获得了 <strong>{{reward}}</strong> 点成长值！</p><button>收下</button></form>
+    </dialog>
   </div>
 </template>

@@ -196,6 +196,13 @@ public class ProjectWorkflow {
             UPDATE project SET published_revision=:revision,fundraise_status='OPEN',updated_at=NOW(6) WHERE id=:id
             """).param("revision",review.subjectRevision()).param("id",id).update();
         db.sql("UPDATE review_request SET state='APPLIED' WHERE id=:id").param("id",review.id()).update();
+        db.sql("""
+            INSERT INTO fundraising_show(project_id,starts_at,ends_at)
+            SELECT project_id,GREATEST(starts_at,NOW(6)+INTERVAL 45 SECOND),
+                   LEAST(ends_at,GREATEST(starts_at,NOW(6)+INTERVAL 45 SECOND)+INTERVAL 3 MINUTE)
+            FROM project_version WHERE project_id=:id AND revision=:revision
+              AND ends_at>GREATEST(starts_at,NOW(6)+INTERVAL 45 SECOND)
+            """).param("id",id).param("revision",review.subjectRevision()).update();
         audit(actor,"PROJECT_PUBLISHED",id,"OPEN");
     }
 

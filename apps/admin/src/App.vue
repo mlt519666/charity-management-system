@@ -9,6 +9,7 @@ import { API, api, chinaDateTime, errorMessage, money, post, statusName, toFen }
 import type { AuditRow, ChannelEvent, Counts, DonationTicket, GrowthRule, LedgerRow, ManagedUser, PlatformAccess, PlazaPost, Project, ProjectReview, ProjectUpdate, Qualification, Reconciliation, StaffRole, Support } from '../../shared/api'
 import ReviewActions from './ReviewActions.vue'
 import StaffRoster from './StaffRoster.vue'
+import OrganizationRegistrationProfiles from './OrganizationRegistrationProfiles.vue'
 import type { LanternComment } from '../../shared/api'
 const lanternComments=ref<LanternComment[]>([])
 const props=defineProps<{allowSwitch:boolean;registered:boolean}>()
@@ -158,7 +159,7 @@ onMounted(()=>run(async()=>{
 <template>
   <div class="shell star-workbench">
     <WorkbenchSky />
-    <header><strong class="brand">平台工作台 · 本地演示</strong><RoleGuide role="admin" /><button class="secondary" @click="signOut">退出登录</button></header>
+    <header><strong class="brand">平台工作台</strong><div class="workbench-header-actions"><RoleGuide role="admin" /><button class="secondary" @click="signOut">退出登录</button></div></header>
     <main>
       <section class="hero"><BrushTitle title="LINK公益平台管理" />
         <form v-if="props.allowSwitch" class="horizontal short-form" @submit.prevent="assumeRole">
@@ -289,6 +290,7 @@ onMounted(()=>run(async()=>{
       </template>
       <template v-else-if="page === 'settings'">
         <StaffRoster v-if="props.registered && can('SETTINGS')" />
+        <OrganizationRegistrationProfiles v-if="props.registered && can('SETTINGS')" />
         <section class="card"><h2>成长值配置 · 版本 {{ growthVersion }}</h2>
           <form class="horizontal short-form" @submit.prevent="mutate('/admin/growth-rules',{pointsPerFeed:growthPoints})">
             <label class="field">每份饲料成长值<input v-model.number="growthPoints" type="number" required min="1" max="100"></label><button :disabled="loading">更新规则</button>
@@ -304,8 +306,10 @@ onMounted(()=>run(async()=>{
           <div v-for="user in users" :key="user.id" class="record row">
             <span>{{ user.nickname }} · {{ statusName(user.ageBand) }} · {{ user.points }} 点 · {{ statusName(user.status) }}<br>
               <small>账号 {{ user.accountName || '演示身份' }} · ID {{ user.id }}</small></span>
-            <button v-if="props.registered && user.accountName" class="secondary" :disabled="loading" @click="issueRecovery(user.id,user.accountName)">发起密码重置</button>
-            <button class="secondary" :disabled="loading" @click="mutate('/admin/users/' + user.id + '/state',{status:user.status === 'ACTIVE' ? 'RESTRICTED' : 'ACTIVE'})">{{ user.status === 'ACTIVE' ? '冻结' : '解冻' }}</button>
+            <div class="action managed-user-actions">
+              <button v-if="props.registered && user.accountName" class="secondary" :disabled="loading" @click="issueRecovery(user.id,user.accountName)">发起密码重置</button>
+              <button class="secondary" :disabled="loading" @click="mutate('/admin/users/' + user.id + '/state',{status:user.status === 'ACTIVE' ? 'RESTRICTED' : 'ACTIVE'})">{{ user.status === 'ACTIVE' ? '冻结' : '解冻' }}</button>
+            </div>
           </div>
         </section>
         <section class="card"><h2>角色权限</h2>

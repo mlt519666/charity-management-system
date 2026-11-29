@@ -16,6 +16,545 @@
     }
   ],
   "paths": {
+    "/api/v1/stage/shows": {
+      "get": {
+        "operationId": "listStageShows",
+        "summary": "查看演出场次",
+        "tags": [
+          "星河大舞台"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "startsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "endsAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "open": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title",
+                      "startsAt",
+                      "endsAt",
+                      "open"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stage/shows/{id}/audience": {
+      "get": {
+        "operationId": "readShowAudience",
+        "summary": "查看观众座位",
+        "tags": [
+          "星河大舞台"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "occupied": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "seat": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "reward": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "occupied",
+                    "seat",
+                    "reward"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请先登录"
+          }
+        }
+      }
+    },
+    "/api/v1/stage/shows/{id}/seat": {
+      "post": {
+        "operationId": "reserveShowSeat",
+        "summary": "选择观众座位",
+        "tags": [
+          "星河大舞台"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "seat": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 15
+                  }
+                },
+                "required": [
+                  "seat"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "409": {
+            "description": "当前状态冲突"
+          },
+          "422": {
+            "description": "输入不符合规则"
+          }
+        }
+      }
+    },
+    "/api/v1/stage/shows/{id}/leave": {
+      "post": {
+        "operationId": "releaseShowSeat",
+        "summary": "离开观众座位",
+        "tags": [
+          "星河大舞台"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "409": {
+            "description": "当前状态冲突"
+          },
+          "422": {
+            "description": "输入不符合规则"
+          }
+        }
+      }
+    },
+    "/api/v1/stage/shows/{id}/reward": {
+      "post": {
+        "operationId": "claimShowReward",
+        "summary": "领取观演成长值",
+        "tags": [
+          "星河大舞台"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "points": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100
+                    }
+                  },
+                  "required": [
+                    "points"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "409": {
+            "description": "当前状态冲突"
+          },
+          "422": {
+            "description": "输入不符合规则"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organization-registration-profiles": {
+      "get": {
+        "operationId": "listRegistrationProfiles",
+        "summary": "查看组织方登记资料",
+        "tags": [
+          "注册清单"
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "creditCode": {
+                        "type": "string"
+                      },
+                      "organization": {
+                        "type": "string"
+                      },
+                      "evidenceRef": {
+                        "type": "string"
+                      },
+                      "validTo": {
+                        "type": "string",
+                        "format": "date"
+                      }
+                    },
+                    "required": [
+                      "creditCode",
+                      "organization",
+                      "evidenceRef",
+                      "validTo"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "403": {
+            "description": "需要已注册的系统管理员"
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveRegistrationProfile",
+        "summary": "保存组织方登记资料",
+        "tags": [
+          "注册清单"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "creditCode": {
+                    "type": "string"
+                  },
+                  "organization": {
+                    "type": "string"
+                  },
+                  "evidenceRef": {
+                    "type": "string"
+                  },
+                  "validTo": {
+                    "type": "string",
+                    "format": "date"
+                  }
+                },
+                "required": [
+                  "creditCode",
+                  "organization",
+                  "evidenceRef",
+                  "validTo"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "403": {
+            "description": "需要已注册的系统管理员"
+          },
+          "409": {
+            "description": "当前状态冲突"
+          },
+          "422": {
+            "description": "输入不符合规则"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/registration-workbooks/{kind}/preview": {
+      "post": {
+        "operationId": "previewRegistrationWorkbook",
+        "summary": "预览 Excel 行校验结果",
+        "tags": [
+          "注册清单"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "staff",
+                "organizations"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rows": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "row": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "row",
+                        "values"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "rows"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "row": {
+                        "type": "integer"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "errors": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "row",
+                      "key",
+                      "errors"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "403": {
+            "description": "需要已注册的系统管理员"
+          },
+          "409": {
+            "description": "当前状态冲突"
+          },
+          "422": {
+            "description": "输入不符合规则"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/registration-workbooks/{kind}/confirm": {
+      "post": {
+        "operationId": "confirmRegistrationWorkbook",
+        "summary": "提交 Excel 批量开户资料",
+        "tags": [
+          "注册清单"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "staff",
+                "organizations"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rows": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "row": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "row",
+                        "values"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "rows"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "403": {
+            "description": "需要已注册的系统管理员"
+          },
+          "409": {
+            "description": "当前状态冲突"
+          },
+          "422": {
+            "description": "输入不符合规则"
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "health",

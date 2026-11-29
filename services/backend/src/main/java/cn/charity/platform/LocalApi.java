@@ -7,6 +7,7 @@ import cn.charity.donation.MockChannel;
 import cn.charity.home.HomeService;
 import cn.charity.identity.LocalSessions;
 import cn.charity.identity.LocalAccounts;
+import cn.charity.identity.RosterWorkbooks;
 import cn.charity.project.ProjectQueries;
 import cn.charity.project.ProjectWorkflow;
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,10 +35,13 @@ public class LocalApi {
     private final LocalOperations operations;
     private final LocalAccounts accounts;
     private final ChannelWorker worker;
+    private final RosterWorkbooks workbooks;
+    private final FundraisingShows shows;
 
     public LocalApi(LocalSessions sessions, ProjectQueries projects, DonationService donations,
                     MockChannel channel, HomeService home, JdbcClient db, ProjectWorkflow workflow,
-                    LocalOperations operations, LocalAccounts accounts, ChannelWorker worker) {
+                    LocalOperations operations, LocalAccounts accounts, ChannelWorker worker,
+                    RosterWorkbooks workbooks,FundraisingShows shows) {
         this.sessions = sessions;
         this.projects = projects;
         this.donations = donations;
@@ -48,12 +52,70 @@ public class LocalApi {
         this.operations = operations;
         this.accounts = accounts;
         this.worker = worker;
+        this.workbooks=workbooks;
+        this.shows=shows;
     }
 
     public record SessionInput(String role) {}
     public record HandoffInput(UUID consentId) {}
     public record AmountInput(String amountFen) {}
     public record StatusInput(String status) {}
+    public record SeatInput(Integer seat) {}
+
+    @GetMapping("/api/v1/stage/shows")
+    List<FundraisingShows.Show> shows() { return shows.shows(); }
+
+    @GetMapping("/api/v1/stage/shows/{id}/audience")
+    FundraisingShows.Audience audience(@PathVariable UUID id,HttpServletRequest request) {
+        return shows.audience(sessions.require(request,"user"),id);
+    }
+
+    @PostMapping("/api/v1/stage/shows/{id}/seat")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void seat(@PathVariable UUID id,@RequestBody SeatInput input,HttpServletRequest request) {
+        shows.sit(sessions.require(request,"user"),id,input.seat());
+    }
+
+    @PostMapping("/api/v1/stage/shows/{id}/leave")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void leaveShow(@PathVariable UUID id,HttpServletRequest request) {
+        shows.leave(sessions.require(request,"user"),id);
+    }
+
+    @PostMapping("/api/v1/stage/shows/{id}/reward")
+    Map<String,Integer> showReward(@PathVariable UUID id,HttpServletRequest request) {
+        return Map.of("points",shows.reward(sessions.require(request,"user"),id));
+    }
+
+    private UUID rosterAdmin(HttpServletRequest request) {
+        UUID actor=sessions.requireCapability(request,"SETTINGS");
+        sessions.account(request);
+        return actor;
+    }
+
+    @GetMapping("/api/v1/admin/organization-registration-profiles")
+    List<RosterWorkbooks.OrganizationProfile> organizationProfiles(HttpServletRequest request) {
+        rosterAdmin(request);
+        return workbooks.organizations();
+    }
+
+    @PostMapping("/api/v1/admin/organization-registration-profiles")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void saveOrganizationProfile(@RequestBody RosterWorkbooks.OrganizationProfile input,HttpServletRequest request) {
+        workbooks.saveOrganization(rosterAdmin(request),input);
+    }
+
+    @PostMapping("/api/v1/admin/registration-workbooks/{kind}/preview")
+    List<RosterWorkbooks.RowCheck> workbookPreview(@PathVariable String kind,@RequestBody RosterWorkbooks.SheetInput input,HttpServletRequest request) {
+        rosterAdmin(request);
+        return workbooks.preview(kind,input);
+    }
+
+    @PostMapping("/api/v1/admin/registration-workbooks/{kind}/confirm")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void workbookConfirm(@PathVariable String kind,@RequestBody RosterWorkbooks.SheetInput input,HttpServletRequest request) {
+        workbooks.confirm(rosterAdmin(request),kind,input);
+    }
 
     @GetMapping("/api/v1/health")
     Map<String,String> health() {

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { api, chinaDateTime, errorMessage, post, statusName } from '../../shared/api'
 import { portalUrl } from '../../shared/sessionGate'
+import RegistrationWorkbook from './RegistrationWorkbook.vue'
 
 const roles = ['SYSTEM_ADMIN','REVIEWER','FINANCE','AUDITOR'] as const
 const states = { AVAILABLE:'可注册', USED:'已注册', EXPIRED:'已过期', REVOKED:'已撤销' }
@@ -9,6 +10,9 @@ type RosterEntry = {
   staffNumber:string; role:typeof roles[number]; state:keyof typeof states; expiresAt:string; accountName:string|null
 }
 const rows=ref<RosterEntry[]>([])
+const records=computed(()=>rows.value.map(row=>[
+  row.staffNumber,'',statusName(row.role),'',chinaDateTime(row.expiresAt),states[row.state],
+]))
 const form=reactive({staffNumber:'',code:'',role:'REVIEWER' as typeof roles[number],validDays:1})
 const busy=ref(false)
 const failure=ref('')
@@ -68,6 +72,7 @@ onMounted(()=>void run(refresh))
     </form>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <RegistrationWorkbook kind="staff" :records="records" @saved="run(refresh)" />
     <p v-if="!rows.length && !busy" class="small muted">暂未添加开户资料。</p>
     <div v-for="entry in rows" :key="entry.staffNumber" class="row record">
       <div>

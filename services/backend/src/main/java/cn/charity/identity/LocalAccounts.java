@@ -50,6 +50,14 @@ public class LocalAccounts {
 
     @Transactional
     public void saveRoster(UUID actor,RosterInput input) {
+        persistRoster(actor,input,true);
+    }
+
+    void insertRoster(UUID actor,RosterInput input) {
+        persistRoster(actor,input,false);
+    }
+
+    private void persistRoster(UUID actor,RosterInput input,boolean replace) {
         String number=staffNumber(input.staffNumber());
         if (input.role()==null || !java.util.Set.of("SYSTEM_ADMIN","REVIEWER","FINANCE","AUDITOR").contains(input.role()))
             throw ApiException.invalid("ROSTER_ROLE","请选择有效岗位");
@@ -61,15 +69,16 @@ public class LocalAccounts {
         db.sql("""
             INSERT INTO staff_registration_roster(staff_number,code_salt,code_hash,role_code,expires_at)
             VALUES(:number,:salt,:hash,:role,NOW(6)+INTERVAL :days DAY)
+            """+(replace?"""
             ON DUPLICATE KEY UPDATE
               code_salt=IF(claimed_by IS NULL,:salt,code_salt),code_hash=IF(claimed_by IS NULL,:hash,code_hash),
               role_code=IF(claimed_by IS NULL,:role,role_code),expires_at=IF(claimed_by IS NULL,NOW(6)+INTERVAL :days DAY,expires_at),
               revoked_at=IF(claimed_by IS NULL,NULL,revoked_at)
-            """).param("number",number).param("salt",salt).param("hash",hash(code,salt))
+            """:"")).param("number",number).param("salt",salt).param("hash",hash(code,salt))
             .param("role",input.role()).param("days",input.validDays()).update();
-        boolean used=db.sql("SELECT claimed_by IS NOT NULL FROM staff_registration_roster WHERE staff_number=:number FOR UPDATE")
-            .param("number",number).query(Boolean.class).single();
-        if (used) throw ApiException.conflict("ROSTER_USED","该工号已用于开户");
+        if (replace && db.sql("SELECT claimed_by IS NOT NULL FROM staff_registration_roster WHERE staff_number=:number FOR UPDATE")
+            .param("number",number).query(Boolean.class).single())
+            throw ApiException.conflict("ROSTER_USED","该工号已用于开户");
         rosterAudit(actor,number,"STAFF_ROSTER_SAVED",input.role());
     }
 
@@ -192,6 +201,7 @@ public class LocalAccounts {
         String credit=ProjectWorkflow.required(input.creditCode(),18,"统一社会信用代码").toUpperCase(Locale.ROOT);
         if (!credit.matches("[0-9A-Z]{18}")) throw ApiException.invalid("CREDIT_INVALID","请填写 18 位统一社会信用代码");
         String evidence=evidence(input);
+        checkOrganizationProfile(credit,name,evidence,input.validTo());
         String org=UUID.randomUUID().toString();
         try {
             db.sql("INSERT INTO organization(id,name,credit_code,status) VALUES(:id,:name,:credit,'SUBMITTED')")
@@ -213,8 +223,18 @@ public class LocalAccounts {
         return ProjectWorkflow.required(input.evidenceRef(),500,"资质材料编号");
     }
 
+    private void checkOrganizationProfile(String credit,String name,String evidence,LocalDate day) {
+        var expected=db.sql("SELECT credit_code,organization,evidence_ref,valid_to FROM organization_registration_profile WHERE credit_code=:code")
+            .param("code",credit).query(RosterWorkbooks.OrganizationProfile.class).optional();
+        if (expected.isPresent() && !expected.get().equals(new RosterWorkbooks.OrganizationProfile(credit,name,evidence,day)))
+            throw ApiException.invalid("ORG_PROFILE_MISMATCH","机构名称、资质材料编号或有效期与登记资料不一致");
+    }
+
     private void resubmit(UUID account,Registration input) {
         String evidence=evidence(input);
+        String name=ProjectWorkflow.required(input.organization(),150,"机构名称");
+        String credit=ProjectWorkflow.required(input.creditCode(),18,"统一社会信用代码").toUpperCase(Locale.ROOT);
+        checkOrganizationProfile(credit,name,evidence,input.validTo());
         String org=db.sql("""
             SELECT o.id FROM organization o JOIN org_member m ON m.org_id=o.id AND m.status='INVITED'
             JOIN local_staff_login l ON l.staff_id=m.staff_id

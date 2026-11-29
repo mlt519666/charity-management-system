@@ -6,6 +6,7 @@ import RiverHero from './RiverHero.vue'
 import './game.css'
 
 const handoff = new URLSearchParams(window.location.search).get('handoff')
+const show = handoff && sessionStorage.getItem('stage-handoff:'+handoff)
 const result = ref<Result>()
 const payment = ref('50.00')
 const units = ref(1)
@@ -66,7 +67,7 @@ function pay() {
 <template>
   <div class="shell narrow game-channel">
     <RiverHero stop="timeline" ambient />
-    <header><strong class="brand">模拟捐赠渠道</strong><a href="/">返回公益服务</a></header>
+    <header><strong class="brand">模拟捐赠渠道</strong><a :href="show?'/?show='+encodeURIComponent(show)+'#stage':'/'">{{show?'返回星河大舞台':'返回公益服务'}}</a></header>
     <main>
       <section class="hero">
         <h1>{{ result && result.status !== 'PENDING' ? '模拟捐赠结果' : '确认模拟捐赠' }}</h1>

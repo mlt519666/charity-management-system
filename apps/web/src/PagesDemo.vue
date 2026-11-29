@@ -23,13 +23,14 @@ function open(id:string){panel.value=id}
   <p class="preview-note">在线交互演示 · 数据仅保存在当前浏览器 · 所有金额均为模拟</p>
   <template v-if="role==='user'">
    <nav class="river-map"><button v-for="s in riverStations" :key="s.id" @click="stop=s.id;panel=s.id">{{s.icon}} {{s.name}}</button></nav>
-   <RiverHero :stop="stop" :feeding="feeding" :can-feed="true" :projects="[{id:'books',label:'社区图书角'}]" @feed="feed" @open="target=>open(target.id)"/>
+   <RiverHero :stop="stop" :feeding="feeding" :can-feed="true" :projects="[{id:'books',label:'社区图书角'}]" @feed="feed" @open="target=>open(target.kind==='seat'?'stage':target.id)"/>
    <main><section v-if="panel" class="card">
     <button class="secondary" @click="panel=''">回到河岸 ×</button>
     <h2>{{riverStations.find(s=>s.id===panel)?.name||'社区图书角'}}</h2>
     <template v-if="panel==='home'||panel==='privacy'"><p>成长值 {{state.points}} · {{state.points>=100?'公益伙伴':'成长小猪'}}</p><button @click="feed">喂养小猪</button><p>每次体验喂养增加 10 点，刷新页面后保留。</p></template>
     <template v-else-if="panel==='wish'||panel==='lantern'"><label>写下你的心愿<textarea v-model="text" maxlength="200"></textarea></label><button :disabled="!text.trim()" @click="state.wishes.push(text);text='';notice='心愿已保存到当前浏览器'">保存心愿</button><p v-for="w in state.wishes" :key="w">{{w}}</p></template>
     <template v-else-if="panel==='timeline'||panel==='receipts'"><p>模拟捐赠净额 ¥{{state.paid.toFixed(2)}}</p><p v-if="!state.paid">尚无有效模拟捐赠</p></template>
+    <template v-else-if="panel==='stage'"><p>可过桥查看 3D 舞台。募捐演出、座位和成长值由完整服务同步。</p></template>
     <template v-else><p>为社区孩子添一间图书角。体验模拟捐赠和退款，结果保存在当前浏览器。</p><label>模拟金额（元）<input v-model.number="amount" type="number" min="1" max="10000"></label><button :disabled="!Number.isFinite(amount)||amount<=0||amount>10000" @click="state.paid+=amount;notice='模拟捐赠成功'">模拟捐赠</button><button :disabled="!state.paid" @click="state.paid=0;notice='模拟金额已全额退回'">模拟全额退款</button></template>
    </section></main>
   </template>

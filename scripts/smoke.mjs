@@ -225,6 +225,19 @@ await post(reviewer,'/admin/projects/'+draftId+'/review',204,{decision:'APPROVE'
 await guest(prefix+'/projects/'+draftId,404)
 await post(reviewer,'/admin/projects/'+draftId+'/publish',409)
 await post(admin,'/admin/projects/'+draftId+'/publish',204)
+const showPath='/stage/shows/'+draftId
+const staged=(await guest(prefix+'/stage/shows',200)).find(show=>show.id===draftId)
+assert.equal(staged.title,draft.title)
+assert.ok(Date.parse(staged.endsAt)>Date.parse(staged.startsAt))
+await guest(prefix+showPath+'/audience',401)
+await post(user,showPath+'/seat',422,{seat:16})
+await post(user,showPath+'/seat',204,{seat:0})
+await post(other,showPath+'/seat',409,{seat:0})
+assert.deepEqual((await user(prefix+showPath+'/audience',200)).occupied,[0])
+await post(user,showPath+'/reward',409)
+await post(user,showPath+'/leave',204)
+await post(other,showPath+'/seat',204,{seat:0})
+await post(other,showPath+'/leave',204)
 const visibleUnitProject = () => guest(prefix+'/projects/'+draftId,200)
 assert.equal((await visibleUnitProject()).remainingUnits,40)
 await post(admin,'/admin/projects/'+draftId+'/pause',204)
@@ -450,6 +463,38 @@ if (process.env.CHARITY_STAFF_TEST_CODE) {
   const used=(await staff(prefix+rosterPath,200)).find(row=>row.staffNumber===enrollment.staffNumber.toUpperCase())
   assert.equal(used.state,'USED')
   assert.equal(used.accountName,selfSignup.account)
+  const batch='/admin/registration-workbooks/staff'
+  const batchCode=randomUUID()
+  const batchRow={row:2,values:['XLS-'+marker,batchCode,'财务','2']}
+  const badRows={rows:[batchRow,{row:7,values:['xls-'+marker,'too-short','其他','100']}]}
+  await post(reviewer,batch+'/preview',403,badRows)
+  const problems=await post(staff,batch+'/preview',200,badRows)
+  assert.ok(problems[0].errors.some(error=>error.includes('重复')))
+  assert.ok(problems[1].errors.some(error=>error.includes('登记码')))
+  await post(staff,batch+'/confirm',409,badRows)
+  assert.ok(!(await staff(prefix+rosterPath,200)).some(row=>row.staffNumber==='XLS-'+marker.toUpperCase()))
+  const rows={rows:[batchRow,{row:3,values:['XLS2-'+marker,randomUUID(),'审计只读','5']}]}
+  assert.ok((await post(staff,batch+'/preview',200,rows)).every(row=>row.errors.length===0))
+  await post(staff,batch+'/confirm',204,rows)
+  await post(staff,batch+'/confirm',409,rows)
+  const batchStaff=client()
+  await post(batchStaff,'/auth/register',201,{...selfSignup,account:'excel-'+marker,staffNumber:batchRow.values[0],staffCode:batchCode})
+  assert.equal((await batchStaff(prefix+'/admin/access',200)).role,'FINANCE')
+  const profile={...orgSignup,creditCode:randomUUID().replaceAll('-','').slice(0,18).toUpperCase(),
+    account:'orgxls-'+marker,evidenceRef:'ORG-XLS-'+marker}
+  const orgBatch='/admin/registration-workbooks/organizations'
+  const profileRows={rows:[{row:2,values:[profile.creditCode,profile.organization,profile.evidenceRef,profile.validTo]}]}
+  assert.deepEqual((await post(staff,orgBatch+'/preview',200,profileRows))[0].errors,[])
+  await post(staff,orgBatch+'/confirm',204,profileRows)
+  const profilesPath='/admin/organization-registration-profiles'
+  await reviewer(prefix+profilesPath,403)
+  assert.ok((await staff(prefix+profilesPath,200)).some(row=>row.creditCode===profile.creditCode))
+  const profileOrg=client()
+  await post(profileOrg,'/auth/register',422,{...profile,evidenceRef:'wrong'})
+  profile.evidenceRef+='-EDIT'
+  await post(staff,profilesPath,204,{creditCode:profile.creditCode,organization:profile.organization,evidenceRef:profile.evidenceRef,validTo:profile.validTo})
+  await post(profileOrg,'/auth/register',202,profile)
+  await post(profileOrg,'/auth/login',403,profile)
   const issued=await post(staff,'/admin/users/'+registered.userId+'/recovery-code',200)
   await post(guest,'/auth/recover',204,{account:credentials.account,code:issued.code,password:'New8passAgain'})
   await newUser(prefix+'/me/privacy',401)

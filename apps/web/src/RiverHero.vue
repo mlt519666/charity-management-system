@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { riverStations, type RiverObject, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance } from './riverStations'
+import { riverStations, type RiverObject, type RiverPeer, type RiverStop, type RiverTarget, type SceneDance, type FundraisingShow } from './riverStations'
 
 const props = defineProps<{
   stop: RiverStop
@@ -13,6 +13,9 @@ const props = defineProps<{
   peers?: RiverPeer[]
   outfit?: string
   dance?: SceneDance
+  show?: FundraisingShow
+  seats?: number[]
+  seat?: number
 }>()
 const emit = defineEmits<{ open: [target: RiverTarget]; feed: [] }>()
 const canvasHost = ref<HTMLDivElement>()
@@ -90,6 +93,8 @@ watch(() => props.lanterns, items => world?.lanterns(items ?? []))
 watch(() => props.peers, items => world?.peers(items ?? []))
 watch(() => props.outfit, outfit => world?.wear(outfit))
 watch(() => props.dance, dance => world?.dance(dance))
+watch(() => props.show, show => world?.performance(show))
+watch(() => [props.seats,props.seat] as const, ([seats,seat]) => world?.seats(seats??[],seat))
 defineExpose({
   location: () => world?.location(),
   nearby: (id:string) => world?.nearby(id) ?? false,
@@ -132,6 +137,8 @@ onMounted(async () => {
     world.peers(props.peers ?? [])
     world.wear(props.outfit)
     world.dance(props.dance)
+    world.performance(props.show)
+    world.seats(props.seats??[],props.seat)
     if (props.stop !== 'home') world.visit(props.stop)
     document.addEventListener('visibilitychange', updateMotion)
     window.addEventListener('blur', releaseControl)
