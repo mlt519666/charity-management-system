@@ -9,6 +9,7 @@ import Community from './Community.vue'
 import RiverHero from './RiverHero.vue'
 import PigPortrait from './PigPortrait.vue'
 import PigNumber from './PigNumber.vue'
+import StageMusicArchive from './StageMusicArchive.vue'
 import { playDanceTrack, stageTrack } from './riverDanceAudio'
 import type { FundraisingShow } from './riverStations'
 import { outfitColors, outfitStyles, pigStage, riverStations, riverStop, seatName, seatsPerSection, stageActs,
@@ -51,6 +52,10 @@ const showError=ref('')
 const rewardDialog=ref<HTMLDialogElement>()
 const reward=ref<number>()
 const music=ref(false)
+const archiveOpen=ref(false)
+const archiveId=ref('')
+const replayPlayer=ref<InstanceType<typeof StageMusicArchive>>()
+let archiveAutoRequested=''
 let concertAudio:AudioContext|undefined
 let stopConcert:(()=>void)|undefined
 let recordedTrack:{id:string;audio:HTMLAudioElement;starting:boolean}|undefined
@@ -59,7 +64,7 @@ let stagePolling=false
 const offeredRewards=new Set<string>()
 const featuredShow=computed(()=>shows.value.filter(show=>show.open && Date.parse(show.endsAt)>clock.value)
   .sort((first,second)=>Date.parse(first.startsAt)-Date.parse(second.startsAt))[0])
-const show=computed(()=>shows.value.find(item=>item.id===showId.value)??featuredShow.value)
+const show=computed(()=>showId.value?shows.value.find(item=>item.id===showId.value):featuredShow.value)
 const sceneSeat=computed(()=>show.value && !releasedSeats.value.has(show.value.id)?audience.value?.seat??undefined:undefined)
 const showStarted=computed(()=>Boolean(show.value && Date.parse(show.value.startsAt)<=clock.value))
 const showEnded=computed(()=>Boolean(show.value && Date.parse(show.value.endsAt)<=clock.value))
@@ -101,15 +106,33 @@ watch([showEnded,audience,showBusy,stop],()=>{
   void actOnShow('reward')
 })
 watch(stop,current=>{
-  if(current!=='stage') { music.value=false; stageCloseup.value=false; stopMusic() }
+  if(current!=='stage') { music.value=false; stageCloseup.value=false; closeArchive(); archiveAutoRequested=''; stopMusic() }
   else void syncShows()
 })
+watch(panel,current=>{ if(current!=='stage') closeArchive() })
+const musicUrl=(id:string)=>API+'/stage/shows/'+encodeURIComponent(id)+'/music'
+function closeArchive() {
+  replayPlayer.value?.pause()
+  archiveOpen.value=false
+}
+function pauseLiveMusic() {
+  music.value=false
+  stopMusic()
+}
+function openArchive(id?:string) {
+  archiveOpen.value=true
+  archiveId.value=id??''
+}
 async function syncShows() {
   if(stagePolling || document.hidden) return
   stagePolling=true
   try {
     shows.value=await api<FundraisingShow[]>('/stage/shows')
     if(stop.value==='stage' && !showId.value) showId.value=featuredShow.value?.id??''
+    if(panel.value==='stage' && showId.value && !show.value && archiveAutoRequested!==showId.value) {
+      archiveAutoRequested=showId.value
+      openArchive(showId.value)
+    }
     const id=show.value?.id
     if (stop.value==='stage' && signedIn.value && id && !showBusy.value) {
       const result=await api<Audience>('/stage/shows/'+id+'/audience')
@@ -144,6 +167,7 @@ async function toggleConcert() {
     stopMusic()
     return
   }
+  replayPlayer.value?.pause()
   try {
     const current=show.value
     if(current?.musicTitle) {
@@ -167,7 +191,7 @@ async function toggleConcert() {
 function recording(id:string) {
   if(recordedTrack?.id===id)return recordedTrack
   recordedTrack?.audio.pause()
-  const audio=new Audio(API+'/stage/shows/'+id+'/music')
+  const audio=new Audio(musicUrl(id))
   audio.loop=true
   audio.preload='metadata'
   return recordedTrack={id,audio,starting:false}
@@ -647,14 +671,19 @@ function progress(project: Project): number {
             <button type="button" class="secondary" @click="panel=undefined">收起节目单</button>
           </div>
           <p class="small muted">点桥面或用方向键沿桥往返。可以点场景里的椅子，也可以在节目单选座。</p>
-          <label v-if="shows.length>1" class="field">选择场次
-            <select v-model="showId"><option v-for="entry in shows" :key="entry.id" :value="entry.id">{{entry.title}} · {{chinaDateTime(entry.startsAt)}}</option></select>
+          <button type="button" class="secondary" :aria-expanded="archiveOpen" aria-controls="stage-music-archive"
+            @click="archiveOpen?closeArchive():openArchive()">{{archiveOpen?'收起往期配乐':'往期配乐'}}</button>
+          <StageMusicArchive v-if="archiveOpen" ref="replayPlayer" class="stage-program-archive"
+            :requested-id="archiveId" @play="pauseLiveMusic" />
+          <label v-if="shows.length>1 || (shows.length && !show)" class="field">选择场次
+            <select v-model="showId"><option v-if="!show" :value="showId" disabled>请选择场次</option><option v-for="entry in shows" :key="entry.id" :value="entry.id">{{entry.title}} · {{chinaDateTime(entry.startsAt)}}</option></select>
           </label>
           <p v-if="!show" class="muted">暂无演出。获批的项目公开募捐后会安排演出。</p>
           <template v-else>
             <h3>{{show.title}}</h3>
             <p>{{showStatus}}<template v-if="!showEnded"> · {{showStarted?showPhase+'，剩余':'距离开演'}} {{showRemaining}} 秒</template></p>
             <p v-if="showStarted && !showEnded && musicTrack" class="small muted">演出曲目 {{show.musicTitle||musicTrack.name}}</p>
+            <a v-if="showEnded && show.musicTitle" :href="'/?listen='+encodeURIComponent(show.id)">试听本场配乐 · {{show.musicTitle}}</a>
             <p v-if="showError" class="error" role="alert">{{showError}}</p>
             <a v-if="!signedIn" href="/?identity=user">登录后入座并领取成长值</a>
             <template v-else-if="audience">
@@ -902,8 +931,8 @@ function progress(project: Project): number {
         @open-lantern="id => open({kind:'lantern',id})" @privacy-changed="syncPrivacy" />
     </main>
     </div>
-    <dialog ref="rewardDialog" class="stage-reward">
-      <form method="dialog"><h2>观演奖励</h2><p>小猪获得了 <strong>{{reward}}</strong> 点成长值！</p><button>收下</button></form>
+    <dialog ref="rewardDialog" class="stage-reward" aria-labelledby="stage-reward-title">
+      <form method="dialog"><h2 id="stage-reward-title">观演奖励</h2><p>小猪获得了 <strong>{{reward}}</strong> 点成长值！</p><button>收下</button></form>
     </dialog>
   </div>
 </template>

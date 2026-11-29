@@ -22,4 +22,6 @@
 
 点击沿河导航的「大舞台」或打开场次分享链接。可用方向键或点击桥面手动往返。点一把空座椅或在节目单选座，再点「开启演出音乐」。离座后可以选择唱歌、跳舞或杂技并报名上台。演出结束后，有资格的观众可领取本场成长值。[舞台详细操作](cloud-stage-playtest.md)
 
+错过演出可从「大舞台 → 往期配乐」选择曲目。已结束的场次也可点击「试听本场配乐」。[打开免登录试听页](https://adipex-geographic-businesses-racks.trycloudflare.com/?listen=)
+
 ![舞台节目单及音乐按钮](screenshots/stage.png)

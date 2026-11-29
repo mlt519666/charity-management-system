@@ -75,6 +75,9 @@ public class LocalApi {
     @GetMapping("/api/v1/stage/shows")
     List<FundraisingShows.Show> shows() { return shows.shows(); }
 
+    @GetMapping("/api/v1/stage/music-archive")
+    List<StageMusic.Recording> stageMusicArchive(@RequestParam(required=false) UUID show) { return music.archive(show); }
+
     @GetMapping("/api/v1/stage/shows/{id}/music")
     ResponseEntity<Resource> showAudio(@PathVariable UUID id) {
         var track=music.audio(id);

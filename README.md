@@ -22,6 +22,8 @@ LINK公益是一个三端公益流程演示系统。用户在星河场景里查�
 
 ![星河大舞台的过桥、选座、上台和音乐控件](docs/screenshots/stage.png)
 
+错过演出时，可打开「大舞台 → 往期配乐」试听已结束场次的自定义配乐，也可直接打开免登录播放器。[打开往期配乐](https://adipex-geographic-businesses-racks.trycloudflare.com/?listen=)
+
 ### 组织方
 
 ![组织工作台及四个竖牌入口](docs/screenshots/organization.png)

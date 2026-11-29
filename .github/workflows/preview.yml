@@ -49,6 +49,16 @@ jobs:
             echo 'The extra binding should be closed after returning to local mode.'
             exit 1
           fi
+      - name: Verify replay from a performance ended over a day ago
+        run: |
+          printf '%s\n' 'UPDATE fundraising_show SET starts_at=UTC_TIMESTAMP()-INTERVAL 49 HOUR, ends_at=UTC_TIMESTAMP()-INTERVAL 48 HOUR WHERE track_id IS NOT NULL;' |
+            docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"'
+          api=http://127.0.0.1:8088/api/v1/stage
+          id=$(curl --fail --silent --show-error "$api/music-archive" |
+            jq -er '.[] | select(.musicTitle=="接口验收曲目") | .id')
+          curl --fail --silent --show-error "$api/shows" | jq -e --arg id "$id" 'all(.id!=$id)'
+          test "$(curl --fail --silent --show-error --output /tmp/stage-media-header --write-out '%{http_code}' --range 0-3 "$api/shows/$id/music")" = 206
+          test "$(cat /tmp/stage-media-header)" = RIFF
       - name: Package source and runnable environment
         run: |
           mkdir -p dist-release
@@ -97,6 +107,18 @@ jobs:
             const donate=stagePage.getByRole('button',{name:'为本项目模拟捐赠',exact:true});
             await stagePage.getByRole('checkbox',{name:/同意将模拟捐赠/}).check();
             if(!await donate.isEnabled()) throw Error('Newly published show has no donation entry');
+            const guest=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+            const recordings=await (await guest.request.get('http://127.0.0.1:8088/api/v1/stage/music-archive')).json();
+            const recording=recordings.find(item=>item.musicTitle==='接口验收曲目');
+            if(!recording) throw Error('The archived test recording is missing');
+            await guest.goto('http://127.0.0.1:8088/?listen='+recording.id);
+            await guest.getByRole('heading',{name:'往期配乐',exact:true}).waitFor();
+            const player=guest.locator('audio[controls]');
+            await player.waitFor();
+            if(await player.getAttribute('src')!=='/api/v1/stage/shows/'+recording.id+'/music')
+              throw Error('Public replay is not linked to the selected recording');
+            if(await guest.getByRole('heading',{name:'登录 LINK公益'}).count())
+              throw Error('Replay requires login');
             await browser.close();
           })().catch(e=>{console.error(e);process.exit(1)});
           JS

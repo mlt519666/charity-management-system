@@ -342,6 +342,7 @@ body:has(.game-shell),body:has(.game-channel){
 .stage-heading h2 { margin:0; }
 .stage-heading button { flex:none; font-size:.75rem; padding:.45rem .62rem; }
 .stage-program .action { margin-block:.65rem; }
+.stage-program-archive { margin-block:.7rem; }
 .stage-seats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.35rem; }
 .stage-seats button { min-height:44px; padding:.35rem; }
 .stage-seat-pages,.stage-cast { display:flex; align-items:center; justify-content:space-between; gap:.4rem; margin-block:.65rem; }

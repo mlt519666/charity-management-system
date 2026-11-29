@@ -7,8 +7,13 @@ async function mount(){
     createApp((await import('./PagesDemo.vue')).default).mount('#app')
     return
   }
+  const query=new URLSearchParams(location.search)
+  const identity=query.get('identity')
+  if(location.pathname==='/' && !identity && query.has('listen')){
+    createApp((await import('./StageMusicPage.vue')).default,{requestedId:query.get('listen')??''}).mount('#app')
+    return
+  }
   const current=await session()
-  const identity=new URLSearchParams(location.search).get('identity')
   if(current.role!=='user' || identity){
     createApp((await import('./AccountGate.vue')).default,{demoEnabled:current.demoEnabled}).mount('#app')
     return

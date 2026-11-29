@@ -2,6 +2,7 @@ package cn.charity.platform;
 
 import cn.charity.project.ProjectWorkflow;
 import java.io.IOException;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -18,6 +19,18 @@ public class StageMusic {
 
     public record Track(String id,String title,String mimeType) {}
     public record Audio(String mimeType,byte[] audio) {}
+    public record Recording(String id,String showTitle,String musicTitle,OffsetDateTime endsAt) {}
+
+    public List<Recording> archive(UUID requestedShow) {
+        return db.sql("""
+            SELECT s.project_id id,v.title show_title,t.title music_title,s.ends_at
+            FROM fundraising_show s JOIN stage_track t ON t.id=s.track_id
+            JOIN project p ON p.id=s.project_id AND p.fundraise_status<>'PAUSED'
+            JOIN project_version v ON v.project_id=p.id AND v.revision=p.published_revision
+            WHERE s.ends_at<=NOW(6)
+            ORDER BY (s.project_id=:requested) DESC,s.ends_at DESC,s.project_id LIMIT 50
+            """).param("requested",requestedShow==null?"":requestedShow.toString()).query(Recording.class).list();
+    }
 
     public List<Track> current() {
         return db.sql("""
@@ -47,7 +60,8 @@ public class StageMusic {
         return db.sql("""
             SELECT t.mime_type,t.audio FROM fundraising_show s JOIN stage_track t ON t.id=s.track_id
             JOIN project p ON p.id=s.project_id AND p.published_revision IS NOT NULL
-            WHERE s.project_id=:show AND s.ends_at>NOW(6)-INTERVAL 1 DAY
+            WHERE s.project_id=:show AND
+              (s.ends_at>NOW(6)-INTERVAL 1 DAY OR p.fundraise_status<>'PAUSED')
             """).param("show",show.toString()).query(Audio.class).optional().orElseThrow(ApiException::missing);
     }
 

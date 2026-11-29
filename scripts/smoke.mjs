@@ -563,6 +563,9 @@ if (process.env.CHARITY_STAFF_TEST_CODE) {
   assert.deepEqual(await registrar(prefix+'/admin/stage-music',200),[])
   const loaded=(await guest(prefix+'/stage/shows',200)).find(show=>show.id===musicId)
   assert.equal(loaded.musicTitle,'接口验收曲目')
+  const archived=await guest(prefix+'/stage/music-archive',200)
+  assert.ok(!archived.some(entry=>entry.id===musicId),'未来场次不可出现在往期配乐')
+  assert.ok(!archived.some(entry=>entry.id===draftId),'内置曲目没有录音文件')
   const remember=async()=>fetch(base+prefix+'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({...credentials,remember:true})})
   const logged=await remember()

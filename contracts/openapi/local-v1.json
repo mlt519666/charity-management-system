@@ -16,6 +16,42 @@
     }
   ],
   "paths": {
+    "/api/v1/stage/music-archive": {
+      "get": {
+        "summary": "List ended public performances with uploaded recordings",
+        "security": [],
+        "parameters": [
+          {
+            "name": "show",
+            "in": "query",
+            "description": "Prefer this performance if it has an archived recording",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to fifty available recordings, ordered by most recent performance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["id", "showTitle", "musicTitle", "endsAt"],
+                    "properties": {
+                      "id": { "type": "string", "format": "uuid" },
+                      "showTitle": { "type": "string" },
+                      "musicTitle": { "type": "string" },
+                      "endsAt": { "type": "string", "format": "date-time" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stage/shows": {
       "get": {
         "operationId": "listStageShows",
