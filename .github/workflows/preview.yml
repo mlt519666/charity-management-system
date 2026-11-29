@@ -77,6 +77,26 @@ jobs:
               await page.waitForTimeout(1800);
               await page.screenshot({path:process.env.GITHUB_WORKSPACE+'/dist-release/'+name+'.png'});
             }
+            const stagePage=await browser.newPage({viewport:{width:390,height:844}});
+            const showId='18380ccb-69a4-45fe-8d91-3b56094b3b8a';
+            const stageUrl='http://127.0.0.1:8088/?show='+showId+'#stage';
+            const show={id:showId,title:'新上架的测试演出',open:true,
+              startsAt:new Date(Date.now()-1000).toISOString(),endsAt:new Date(Date.now()+180000).toISOString()};
+            let announced=false;
+            await stagePage.route('**/api/v1/stage/shows',route=>route.fulfill({json:announced?[show]:[]}));
+            await stagePage.route('**/api/v1/stage/shows/'+showId+'/audience',route=>
+              route.fulfill({json:{seat:null,occupied:[],reward:null}}));
+            await stagePage.goto(stageUrl);
+            await stagePage.getByRole('button',{name:'进入演示用户',exact:true}).click();
+            await stagePage.waitForURL(stageUrl);
+            await stagePage.getByRole('button',{name:'开始使用'}).click();
+            await stagePage.getByRole('heading',{name:'星河大舞台',exact:true}).waitFor();
+            if(stagePage.url()!==stageUrl) throw Error('Shared show URL was lost on sign-in');
+            announced=true;
+            await stagePage.getByRole('heading',{name:show.title,exact:true}).waitFor();
+            const donate=stagePage.getByRole('button',{name:'为本项目模拟捐赠',exact:true});
+            await stagePage.getByRole('checkbox',{name:/同意将模拟捐赠/}).check();
+            if(!await donate.isEnabled()) throw Error('Newly published show has no donation entry');
             await browser.close();
           })().catch(e=>{console.error(e);process.exit(1)});
           JS

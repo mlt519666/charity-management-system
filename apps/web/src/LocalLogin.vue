@@ -7,7 +7,12 @@ const mode = ref<'login'|'register'|'recover'>('login')
 const code = ref('')
 const notice = ref('')
 const initialEnrollment = ref(false)
-const requested=new URLSearchParams(location.search).get('identity')
+const params=new URLSearchParams(location.search)
+const requested=params.get('identity')
+const showId=params.get('show')
+const stageLink=location.hash==='#stage'
+  ? (showId && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(showId) ? '?show='+showId : '')+'#stage'
+  : ''
 const input = reactive({ account:'', password:'', nickname:'', ageBand:'ADULT', accepted:false,
   identity:requested==='org'||requested==='admin'?requested:'user',organization:'',creditCode:'',evidenceRef:'',validTo:'',staffCode:'',staffNumber:'' })
 const busy = ref(false)
@@ -49,7 +54,7 @@ async function enter(role?: string) {
     if (role==='org' || !role && input.identity==='org') location.assign(portalUrl('org'))
     else if (role==='admin'||role==='reviewer'||role==='finance'||role==='auditor'||!role&&input.identity==='admin') location.assign(portalUrl('admin'))
     else if(location.pathname==='/channel') location.reload()
-    else location.assign(portalUrl('user'))
+    else location.assign(portalUrl('user')+stageLink)
   } catch (problem) {
     failure.value = errorMessage(problem)
   } finally { busy.value = false }

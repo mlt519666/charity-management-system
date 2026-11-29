@@ -51,7 +51,6 @@ const offeredRewards=new Set<string>()
 const featuredShow=computed(()=>shows.value.filter(show=>show.open && Date.parse(show.endsAt)>clock.value)
   .sort((first,second)=>Date.parse(first.startsAt)-Date.parse(second.startsAt))[0])
 const show=computed(()=>shows.value.find(item=>item.id===showId.value)??featuredShow.value)
-const showProject=computed(()=>projects.value.find(item=>item.id===show.value?.id))
 const showStarted=computed(()=>Boolean(show.value && Date.parse(show.value.startsAt)<=clock.value))
 const showEnded=computed(()=>Boolean(show.value && Date.parse(show.value.endsAt)<=clock.value))
 const showStatus=computed(()=>showEnded.value?'演出已结束':showStarted.value?'正在演出':'即将开演')
@@ -475,7 +474,7 @@ function leave() {
     consentedProject.value = ''
   })
 }
-function startDonation(project: Project, fromStage=false) {
+function startDonation(project: Pick<Project,'id'>, fromStage=false) {
   return run(async () => {
     const { consentId } = await post<{ consentId: string }>('/me/consents')
     const handoff = await post<Handoff>('/projects/' + project.id + '/channel-handoffs',
@@ -595,10 +594,12 @@ function progress(project: Project): number {
                 <p v-else class="notice">本场已获得 {{audience.reward}} 点成长值。</p>
               </template>
             </template>
-            <template v-if="showProject && show.open && !showEnded && signedIn">
+            <template v-if="show.open && !showEnded && signedIn">
               <p class="small muted">观演免费。入座观众可领取 1–100 点成长值。本场模拟捐赠可提高抽中较高成长值的机会。</p>
-              <label class="check"><input type="checkbox" v-model="consentedProject" :true-value="showProject.id" false-value=""> 同意将模拟捐赠同步至我的记录</label>
-              <button type="button" :disabled="busy || consentedProject!==showProject.id" @click="startDonation(showProject,true)">为本项目模拟捐赠</button>
+              <template v-if="showStarted">
+                <label class="check"><input type="checkbox" v-model="consentedProject" :true-value="show.id" false-value=""> 同意将模拟捐赠同步至我的记录</label>
+                <button type="button" :disabled="busy || consentedProject!==show.id" @click="startDonation(show,true)">为本项目模拟捐赠</button>
+              </template>
             </template>
           </template>
         </section>
