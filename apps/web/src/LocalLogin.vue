@@ -54,7 +54,11 @@ async function enter(role?: string) {
     if (role==='org' || !role && input.identity==='org') location.assign(portalUrl('org'))
     else if (role==='admin'||role==='reviewer'||role==='finance'||role==='auditor'||!role&&input.identity==='admin') location.assign(portalUrl('admin'))
     else if(location.pathname==='/channel') location.reload()
-    else location.assign(portalUrl('user')+stageLink)
+    else {
+      const destination=new URL(portalUrl('user')+stageLink,location.href)
+      if(destination.href===location.href) location.reload()
+      else location.assign(destination.href)
+    }
   } catch (problem) {
     failure.value = errorMessage(problem)
   } finally { busy.value = false }
