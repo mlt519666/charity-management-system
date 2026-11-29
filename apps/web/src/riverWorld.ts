@@ -430,7 +430,10 @@ export function createRiverWorld(
         {...rampBase,walk:true,exact:true})
     }
     const oldSeat=leavingSeat===undefined?undefined:stageSeat(leavingSeat)
-    if(oldSeat) waypoints.push({x:oldSeat.x,z:nearestAisle(oldSeat.z-1.8),walk:true,exact:true})
+    if(oldSeat) {
+      const aisle=nearestAisle(oldSeat.z-1.8)
+      waypoints.push({x:oldSeat.x,z:aisle,walk:true,exact:true},{x:venueX,z:aisle,walk:true,exact:true})
+    }
     const outsideWest=crossing || bridgeContains(current.x,current.z) || bank===1
     if (crossing || bridgeContains(pig.root.position.x,pig.root.position.z)) waypoints.push({x:bridgeCenter+side*(bridgeEnd+.08),z:-bridgeDistance,across:side})
     else if (side!==bank) waypoints.push(
@@ -631,13 +634,14 @@ export function createRiverWorld(
     const chairIndex=leavingSeat??seated
     const chair=chairIndex===undefined?undefined:stageSeat(chairIndex)
     const chairDistance=chair?Math.hypot(chair.x-pig.root.position.x,chair.z-pig.root.position.z):Infinity
-    const chairBlend=1-THREE.MathUtils.smoothstep(chairDistance,.38,2.15)
+    const chairBlend=leavingSeat!==undefined?1:1-THREE.MathUtils.smoothstep(chairDistance,.38,2.6)
+    const chairLift=1-THREE.MathUtils.smoothstep(chairDistance,.3,1.35)
     const visibleScale=THREE.MathUtils.lerp(walkingScale,sittingScale,chairBlend)
     pig.root.scale.setScalar(visibleScale)
     pig.character.rotation.z=0
     if (bridgeContains(pig.root.position.x,pig.root.position.z)) pig.character.position.y+=bridgeRise(pig.root.position.x)/walkingScale
     const surfaceLift=stageSurface(pig.root.position.x,pig.root.position.z)-.085
-    pig.character.position.y+=(surfaceLift+(chairHeight-.085)*chairBlend)/visibleScale
+    pig.character.position.y+=(surfaceLift+(chairHeight-.085)*chairLift)/visibleScale
     if (sitting) {
       pig.root.rotation.y=Math.PI
       if(performanceActive) {
@@ -821,8 +825,9 @@ export function createRiverWorld(
       if(activeStation==='stage' && seat!==undefined) route('stage',seat)
       else if(leavingSeat!==undefined) {
         const point=stageSeat(leavingSeat)
+        const aisle=nearestAisle(point.z-1.8)
         waypoints.length=0
-        waypoints.push({x:point.x,z:nearestAisle(point.z-1.8),exact:true,walk:true})
+        waypoints.push({x:point.x,z:aisle,exact:true,walk:true},{x:venueX,z:aisle,exact:true,walk:true})
         advance()
       }
     },
@@ -836,7 +841,7 @@ export function createRiverWorld(
       const spot=performer?performerSpot(performer.slot):seated===undefined?undefined:stageSeat(seated)
       const settled=activeStation==='stage' && spot && Math.hypot(x-spot.x,z-spot.z)<.07
       return {distance:-z,offset:x-riverX(-z),shore:bridgeContains(x,z)?'桥上':bank===1?'东岸':'西岸',
-        pose:settled?(performer?'performing':'seated'):'walking'}
+        pose:leavingSeat!==undefined?'standing-up':settled?(performer?'performing':'seated'):'walking'}
     },
     projects: scenery.projects,
     lanterns: scenery.lanterns,

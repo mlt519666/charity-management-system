@@ -11,16 +11,22 @@ import cn.charity.identity.RosterWorkbooks;
 import cn.charity.project.ProjectQueries;
 import cn.charity.project.ProjectWorkflow;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.OffsetDateTime;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @Profile("local & !prod")
@@ -37,11 +43,12 @@ public class LocalApi {
     private final ChannelWorker worker;
     private final RosterWorkbooks workbooks;
     private final FundraisingShows shows;
+    private final StageMusic music;
 
     public LocalApi(LocalSessions sessions, ProjectQueries projects, DonationService donations,
                     MockChannel channel, HomeService home, JdbcClient db, ProjectWorkflow workflow,
                     LocalOperations operations, LocalAccounts accounts, ChannelWorker worker,
-                    RosterWorkbooks workbooks,FundraisingShows shows) {
+                    RosterWorkbooks workbooks,FundraisingShows shows,StageMusic music) {
         this.sessions = sessions;
         this.projects = projects;
         this.donations = donations;
@@ -54,6 +61,7 @@ public class LocalApi {
         this.worker = worker;
         this.workbooks=workbooks;
         this.shows=shows;
+        this.music=music;
     }
 
     public record SessionInput(String role) {}
@@ -62,9 +70,37 @@ public class LocalApi {
     public record StatusInput(String status) {}
     public record SeatInput(Integer seat) {}
     public record ActInput(String act) {}
+    public record EnableInput(boolean enabled) {}
 
     @GetMapping("/api/v1/stage/shows")
     List<FundraisingShows.Show> shows() { return shows.shows(); }
+
+    @GetMapping("/api/v1/stage/shows/{id}/music")
+    ResponseEntity<Resource> showAudio(@PathVariable UUID id) {
+        var track=music.audio(id);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .header("X-Content-Type-Options","nosniff").contentType(MediaType.parseMediaType(track.mimeType()))
+            .body(new ByteArrayResource(track.audio()));
+    }
+
+    @GetMapping("/api/v1/admin/stage-music")
+    List<StageMusic.Track> stageMusic(HttpServletRequest request) {
+        registeredAdmin(request,"REGISTRY");
+        return music.current();
+    }
+
+    @PostMapping(value="/api/v1/admin/stage-music",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    StageMusic.Track uploadMusic(@RequestParam String title,@RequestParam MultipartFile file,HttpServletRequest request) throws IOException {
+        registeredAdmin(request,"REGISTRY");
+        return music.choose(title,file);
+    }
+
+    @PostMapping("/api/v1/admin/stage-music/reset")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void resetMusic(HttpServletRequest request) {
+        registeredAdmin(request,"REGISTRY");
+        music.reset();
+    }
 
     @GetMapping("/api/v1/stage/shows/{id}/audience")
     FundraisingShows.Audience audience(@PathVariable UUID id,HttpServletRequest request) {
@@ -100,34 +136,46 @@ public class LocalApi {
         shows.leaveStage(sessions.require(request,"user"),id);
     }
 
-    private UUID rosterAdmin(HttpServletRequest request) {
-        UUID actor=sessions.requireCapability(request,"SETTINGS");
+    private UUID registeredAdmin(HttpServletRequest request,String capability) {
+        UUID actor=sessions.requireCapability(request,capability);
         sessions.account(request);
         return actor;
     }
 
     @GetMapping("/api/v1/admin/organization-registration-profiles")
     List<RosterWorkbooks.OrganizationProfile> organizationProfiles(HttpServletRequest request) {
-        rosterAdmin(request);
+        registeredAdmin(request,"REGISTRY");
         return workbooks.organizations();
     }
 
     @PostMapping("/api/v1/admin/organization-registration-profiles")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void saveOrganizationProfile(@RequestBody RosterWorkbooks.OrganizationProfile input,HttpServletRequest request) {
-        workbooks.saveOrganization(rosterAdmin(request),input);
+        workbooks.saveOrganization(registeredAdmin(request,"REGISTRY"),input);
+    }
+
+    @PutMapping("/api/v1/admin/organization-registration-profiles/{code}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void editOrganizationProfile(@PathVariable String code,@RequestBody RosterWorkbooks.OrganizationProfile input,HttpServletRequest request) {
+        workbooks.updateOrganization(registeredAdmin(request,"REGISTRY"),code,input);
+    }
+
+    @PostMapping("/api/v1/admin/organization-registration-profiles/{code}/enabled")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void enableOrganizationProfile(@PathVariable String code,@RequestBody EnableInput input,HttpServletRequest request) {
+        workbooks.toggleOrganization(registeredAdmin(request,"REGISTRY"),code,input.enabled());
     }
 
     @PostMapping("/api/v1/admin/registration-workbooks/{kind}/preview")
     List<RosterWorkbooks.RowCheck> workbookPreview(@PathVariable String kind,@RequestBody RosterWorkbooks.SheetInput input,HttpServletRequest request) {
-        rosterAdmin(request);
+        registeredAdmin(request,"organizations".equals(kind)?"REGISTRY":"SETTINGS");
         return workbooks.preview(kind,input);
     }
 
     @PostMapping("/api/v1/admin/registration-workbooks/{kind}/confirm")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void workbookConfirm(@PathVariable String kind,@RequestBody RosterWorkbooks.SheetInput input,HttpServletRequest request) {
-        workbooks.confirm(rosterAdmin(request),kind,input);
+        workbooks.confirm(registeredAdmin(request,"organizations".equals(kind)?"REGISTRY":"SETTINGS"),kind,input);
     }
 
     @GetMapping("/api/v1/health")
@@ -137,32 +185,33 @@ public class LocalApi {
     }
 
     @PostMapping("/api/v1/demo/session")
-    Map<String,String> enter(@RequestBody SessionInput input, HttpServletRequest request) {
-        return sessions.enter(input.role(),request);
+    Map<String,String> enter(@RequestBody SessionInput input,HttpServletRequest request,HttpServletResponse response) {
+        return sessions.enter(input.role(),request,response);
     }
 
     @PostMapping("/api/v1/auth/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void logout(HttpServletRequest request) {
-        var session = request.getSession(false);
-        if (session != null) session.invalidate();
+    void logout(HttpServletRequest request,HttpServletResponse response) {
+        sessions.signOut(request,response);
     }
 
     @PostMapping("/api/v1/auth/register")
-    ResponseEntity<Map<String,UUID>> register(@RequestBody LocalAccounts.Registration input,HttpServletRequest request) {
+    ResponseEntity<Map<String,UUID>> register(@RequestBody LocalAccounts.Registration input,HttpServletRequest request,HttpServletResponse response) {
         UUID user=accounts.register(input);
         String role=LocalAccounts.identity(input.identity());
         if ("org".equals(role)) return ResponseEntity.accepted().body(Map.of("userId",user));
         sessions.signIn(request,user,accounts.actor(user,role),role,0);
+        sessions.remember(request,response,user,role,0,false);
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("userId",user));
     }
 
     @PostMapping("/api/v1/auth/login")
-    Map<String,UUID> login(@RequestBody LocalAccounts.Credentials input,HttpServletRequest request) {
+    Map<String,UUID> login(@RequestBody LocalAccounts.Credentials input,HttpServletRequest request,HttpServletResponse response) {
         var login=accounts.login(input);
         UUID user=login.userId();
         String role=LocalAccounts.identity(input.identity());
         sessions.signIn(request,user,accounts.actor(user,role),role,login.sessionVersion());
+        sessions.remember(request,response,user,role,login.sessionVersion(),Boolean.TRUE.equals(input.remember()));
         return Map.of("userId",user);
     }
 
@@ -171,9 +220,8 @@ public class LocalApi {
 
     @PostMapping("/api/v1/me/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void logoutUser(HttpServletRequest request) {
-        var session=request.getSession(false);
-        if (session!=null) session.invalidate();
+    void logoutUser(HttpServletRequest request,HttpServletResponse response) {
+        sessions.signOut(request,response);
     }
 
     @PostMapping("/api/v1/me/recovery-code")

@@ -35,7 +35,7 @@ function download(template:boolean) {
   return run(async()=>{
     const book=await workbook()
     const sheet=book.addWorksheet('清单',{views:[{state:'frozen',ySplit:1}]})
-    sheet.addRow(staff.value && !template ? [...captions.value,'失效时间','状态'] : captions.value)
+    sheet.addRow(template ? captions.value : [...captions.value,...(staff.value?['失效时间','状态']:['注册状态'])])
     sheet.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}}
     sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF203F59'}}
     sheet.columns.forEach((column,index)=>{column.width=[25,35,28,22,28,16][index];column.numFmt='@'})

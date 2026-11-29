@@ -11,6 +11,10 @@ server:
         same-site: strict
       timeout: 30m
 spring:
+  servlet:
+    multipart:
+      max-file-size: 8MB
+      max-request-size: 9MB
   datasource:
     url: ${CHARITY_JDBC_URL:jdbc:mysql://127.0.0.1:3306/charity?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=DISABLED&allowPublicKeyRetrieval=true}
     username: ${CHARITY_DB_USER:charity}

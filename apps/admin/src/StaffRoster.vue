@@ -4,7 +4,7 @@ import { api, chinaDateTime, errorMessage, post, statusName } from '../../shared
 import { portalUrl } from '../../shared/sessionGate'
 import RegistrationWorkbook from './RegistrationWorkbook.vue'
 
-const roles = ['SYSTEM_ADMIN','REVIEWER','FINANCE','AUDITOR'] as const
+const roles = ['SYSTEM_ADMIN','REVIEWER','FINANCE','AUDITOR','ORG_REGISTRAR'] as const
 const states = { AVAILABLE:'可注册', USED:'已注册', EXPIRED:'已过期', REVOKED:'已撤销' }
 type RosterEntry = {
   staffNumber:string; role:typeof roles[number]; state:keyof typeof states; expiresAt:string; accountName:string|null

@@ -50,6 +50,12 @@
                       },
                       "open": {
                         "type": "boolean"
+                      },
+                      "musicTitle": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -346,6 +352,10 @@
                       "validTo": {
                         "type": "string",
                         "format": "date"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
                       }
                     },
                     "required": [
@@ -392,6 +402,9 @@
                   "validTo": {
                     "type": "string",
                     "format": "date"
+                  },
+                  "enabled": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -6592,7 +6605,8 @@
                           "SYSTEM_ADMIN",
                           "REVIEWER",
                           "FINANCE",
-                          "AUDITOR"
+                          "AUDITOR",
+                          "ORG_REGISTRAR"
                         ]
                       },
                       "state": {
@@ -6653,7 +6667,8 @@
                       "SYSTEM_ADMIN",
                       "REVIEWER",
                       "FINANCE",
-                      "AUDITOR"
+                      "AUDITOR",
+                      "ORG_REGISTRAR"
                     ]
                   },
                   "code": {
@@ -6800,6 +6815,335 @@
           },
           "422": {
             "description": "输入不符合规则"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organization-registration-profiles/{code}": {
+      "put": {
+        "operationId": "editOrganizationRegistrationProfile",
+        "summary": "编辑登记记录及信用代码",
+        "tags": [
+          "注册清单"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "creditCode": {
+                    "type": "string"
+                  },
+                  "organization": {
+                    "type": "string"
+                  },
+                  "evidenceRef": {
+                    "type": "string"
+                  },
+                  "validTo": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "creditCode",
+                  "organization",
+                  "evidenceRef",
+                  "validTo"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "资料已更新"
+          },
+          "401": {
+            "description": "登录后使用"
+          },
+          "403": {
+            "description": "需要资质与舞台管理权限"
+          },
+          "404": {
+            "description": "未找到登记资料"
+          },
+          "409": {
+            "description": "已存在同一信用代码"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organization-registration-profiles/{code}/enabled": {
+      "post": {
+        "operationId": "setOrganizationRegistrationEnabled",
+        "summary": "启用或暂停机构新注册",
+        "tags": [
+          "注册清单"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "状态已更新"
+          },
+          "401": {
+            "description": "登录后使用"
+          },
+          "403": {
+            "description": "需要资质与舞台管理权限"
+          },
+          "404": {
+            "description": "未找到登记资料"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/stage-music": {
+      "get": {
+        "operationId": "readStageMusicPreference",
+        "summary": "读取下场默认曲目",
+        "tags": [
+          "星河大舞台"
+        ],
+        "responses": {
+          "200": {
+            "description": "默认曲目",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "mimeType": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title",
+                      "mimeType"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录后使用"
+          },
+          "403": {
+            "description": "需要资质与舞台管理权限"
+          }
+        }
+      },
+      "post": {
+        "operationId": "uploadStageMusic",
+        "summary": "上传音频并设为之后发布场次的曲目",
+        "tags": [
+          "星河大舞台"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 90
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "title",
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "曲目已保存",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "mimeType": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "mimeType"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录后使用"
+          },
+          "403": {
+            "description": "需要资质与舞台管理权限"
+          },
+          "422": {
+            "description": "不支持该音频格式或大小"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/stage-music/reset": {
+      "post": {
+        "operationId": "resetStageMusicPreference",
+        "summary": "恢复内置曲目作为新场次默认配乐",
+        "tags": [
+          "星河大舞台"
+        ],
+        "responses": {
+          "204": {
+            "description": "已恢复默认"
+          },
+          "401": {
+            "description": "登录后使用"
+          },
+          "403": {
+            "description": "需要资质与舞台管理权限"
+          }
+        }
+      }
+    },
+    "/api/v1/stage/shows/{id}/music": {
+      "get": {
+        "operationId": "getShowRecording",
+        "summary": "读取已发布场次的音频，支持 Range",
+        "tags": [
+          "星河大舞台"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "音频文件",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/mpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/ogg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "音频文件",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/mpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/ogg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未配置曲目或场次不存在"
           }
         }
       }
@@ -7382,6 +7726,11 @@
               "org",
               "admin"
             ]
+          },
+          "remember": {
+            "type": "boolean",
+            "default": false,
+            "description": "可选，签发 14 天的安全设备 Cookie"
           }
         },
         "required": [
@@ -7401,12 +7750,18 @@
                 "type": "string"
               },
               "ageBand": {
-                "type": "string",
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "enum": [
                   "ADULT",
                   "TEEN",
-                  "U14"
-                ]
+                  "U14",
+                  "UNKNOWN",
+                  null
+                ],
+                "description": "普通用户可填；组织方及平台人员省略"
               },
               "accepted": {
                 "type": "boolean"
@@ -7438,7 +7793,6 @@
             },
             "required": [
               "nickname",
-              "ageBand",
               "accepted"
             ]
           }
@@ -8365,7 +8719,8 @@
             "enum": [
               "REVIEWER",
               "FINANCE",
-              "AUDITOR"
+              "AUDITOR",
+              "ORG_REGISTRAR"
             ]
           }
         },

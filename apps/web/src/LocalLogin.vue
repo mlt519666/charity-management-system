@@ -7,6 +7,7 @@ const mode = ref<'login'|'register'|'recover'>('login')
 const code = ref('')
 const notice = ref('')
 const initialEnrollment = ref(false)
+const remember=ref(false)
 const params=new URLSearchParams(location.search)
 const requested=params.get('identity')
 const showId=params.get('show')
@@ -41,7 +42,7 @@ async function enter(role?: string) {
       return
     }
     else if (mode.value === 'register') {
-      await post('/auth/register',{...input,validTo:input.validTo||null,
+      await post('/auth/register',{...input,ageBand:input.identity==='user'?input.ageBand:null,validTo:input.validTo||null,
         staffNumber:initialEnrollment.value?null:input.staffNumber})
       if(input.identity==='org'){
         input.password=''
@@ -49,7 +50,7 @@ async function enter(role?: string) {
         notice.value='已提交资质申请，审核通过后即可用组织方身份登录。'
         return
       }
-    } else await post('/auth/login',{account:input.account,password:input.password,identity:input.identity})
+    } else await post('/auth/login',{account:input.account,password:input.password,identity:input.identity,remember:remember.value})
     input.password = ''
     if (role==='org' || !role && input.identity==='org') location.assign(portalUrl('org'))
     else if (role==='admin'||role==='reviewer'||role==='finance'||role==='auditor'||!role&&input.identity==='admin') location.assign(portalUrl('admin'))
@@ -68,7 +69,7 @@ async function enter(role?: string) {
 <template>
   <section id="login" class="card account-card" aria-labelledby="account-title">
     <h2 id="account-title">{{ mode === 'login' ? '登录 LINK公益' : mode === 'recover' ? '找回密码' : '注册 LINK公益账号' }}</h2>
-    <p v-if="mode==='register' && input.identity==='org'" class="muted account-intro">填报统一社会信用代码和机构资质，由平台审核后开通账号。</p>
+    <p v-if="mode==='register' && input.identity==='org'" class="muted account-intro">请按资质管理员提供的登记资料填写。与清单匹配后，可提交开户审核。</p>
     <p v-else-if="mode==='register' && input.identity==='admin'" class="muted account-intro">填写管理员给你的工号和岗位登记码，岗位按开户清单分配。</p>
     <p v-else-if="mode==='recover'" class="muted account-intro">输入已保存或由管理员签发的恢复码。新签发的恢复码有效期为 24 小时，仅可使用一次。</p>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
@@ -81,9 +82,10 @@ async function enter(role?: string) {
         <label class="field">账号名<input v-model.trim="input.account" required minlength="3" maxlength="40" autocomplete="username"></label>
         <label v-if="mode==='recover'" class="field">恢复码<input v-model.trim="code" required minlength="48" maxlength="48" autocomplete="off"></label>
         <label class="field">{{ mode==='recover'?'新密码':'密码' }}<input v-model="input.password" type="password" required minlength="8" maxlength="128" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"></label>
+        <label v-if="mode==='login'" class="check wide"><input v-model="remember" type="checkbox">记住此设备，14 天内免登录</label>
         <template v-if="mode === 'register'">
           <label class="field">昵称<input v-model.trim="input.nickname" required maxlength="40"></label>
-          <label class="field">年龄段<select v-model="input.ageBand"><option value="ADULT">成年人</option><option value="TEEN">14 至 17 岁</option><option value="U14">未满 14 岁</option></select></label>
+          <label v-if="input.identity==='user'" class="field">年龄段<select v-model="input.ageBand"><option value="ADULT">成年人</option><option value="TEEN">14 至 17 岁</option><option value="U14">未满 14 岁</option></select></label>
           <template v-if="input.identity==='org'">
             <label class="field">机构名称<input v-model.trim="input.organization" required maxlength="150"></label>
             <label class="field">统一社会信用代码<input v-model.trim="input.creditCode" required minlength="18" maxlength="18"></label>
@@ -97,7 +99,7 @@ async function enter(role?: string) {
             </label>
             <label class="check"><input v-model="initialEnrollment" type="checkbox">使用已领取的一次性初始化登记码</label>
           </template>
-          <label class="check wide"><input v-model="input.accepted" required type="checkbox">我同意使用测试数据。未成年账号每笔模拟捐赠最多 100 元。</label>
+          <label class="check wide"><input v-model="input.accepted" required type="checkbox">我同意使用测试数据</label>
         </template>
       </div>
       <div class="account-actions">

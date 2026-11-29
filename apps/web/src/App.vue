@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RoleGuide from '../../shared/RoleGuide.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ApiError, api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
+import { API, ApiError, api, chinaDateTime, errorMessage, money, post, statusName } from '../../shared/api'
 import { portalUrl, signOut } from '../../shared/sessionGate'
 import type { Handoff, Pig, Plaza, PlazaPost, Privacy, Project, Receipt } from '../../shared/api'
 import ProjectDisclosure from './ProjectDisclosure.vue'
@@ -53,6 +53,7 @@ const reward=ref<number>()
 const music=ref(false)
 let concertAudio:AudioContext|undefined
 let stopConcert:(()=>void)|undefined
+let recordedTrack:{id:string;audio:HTMLAudioElement;starting:boolean}|undefined
 let nextMusic=0
 let stagePolling=false
 const offeredRewards=new Set<string>()
@@ -71,6 +72,8 @@ const actIndex=computed(()=>Math.min(2,Math.floor(showElapsed.value/60000)))
 const showPhase=computed(()=>'小猪'+stageActs[actIndex.value]?.name)
 const musicTrack=computed(()=>show.value?stageTrack(show.value.id,actIndex.value):undefined)
 watch(()=>show.value?.id,()=>{
+  stopMusic()
+  recordedTrack=undefined
   audience.value=undefined
   section.value=0
   stageCloseup.value=false
@@ -98,7 +101,7 @@ watch([showEnded,audience,showBusy,stop],()=>{
   void actOnShow('reward')
 })
 watch(stop,current=>{
-  if(current!=='stage') { music.value=false; stageCloseup.value=false; stopConcert?.(); stopConcert=undefined }
+  if(current!=='stage') { music.value=false; stageCloseup.value=false; stopMusic() }
   else void syncShows()
 })
 async function syncShows() {
@@ -138,25 +141,69 @@ async function actOnShow(action:'seat'|'leave'|'reward'|'perform'|'backstage',in
 async function toggleConcert() {
   if(music.value) {
     music.value=false
-    stopConcert?.()
-    stopConcert=undefined
+    stopMusic()
     return
   }
   try {
-    concertAudio??=new AudioContext()
-    await concertAudio.resume()
+    const current=show.value
+    if(current?.musicTitle) {
+      const track=recording(current.id)
+      track.starting=true
+      track.audio.muted=!showStarted.value
+      try {
+        if(showStarted.value) alignRecording(track.audio)
+        await track.audio.play()
+        if(!showStarted.value) track.audio.pause()
+      } finally { track.starting=false }
+    } else {
+      concertAudio??=new AudioContext()
+      await concertAudio.resume()
+    }
     music.value=true
     nextMusic=0
     concertTick()
   } catch { showError.value='浏览器未能播放音乐，请重试。' }
 }
+function recording(id:string) {
+  if(recordedTrack?.id===id)return recordedTrack
+  recordedTrack?.audio.pause()
+  const audio=new Audio(API+'/stage/shows/'+id+'/music')
+  audio.loop=true
+  audio.preload='metadata'
+  return recordedTrack={id,audio,starting:false}
+}
+function alignRecording(audio:HTMLAudioElement) {
+  if(!Number.isFinite(audio.duration) || audio.duration<=0)return
+  const target=showElapsed.value/1000%audio.duration
+  const drift=Math.abs(target-audio.currentTime)
+  if(Math.min(drift,audio.duration-drift)>.5)audio.currentTime=target
+}
+function stopMusic() {
+  recordedTrack?.audio.pause()
+  stopConcert?.()
+  stopConcert=undefined
+  nextMusic=0
+}
 function concertTick() {
-  if (!music.value || !concertAudio || document.hidden || !showStarted.value || showEnded.value) {
-    stopConcert?.()
-    stopConcert=undefined
-    nextMusic=0
+  if (!music.value || document.hidden || !showStarted.value || showEnded.value) {
+    if(!recordedTrack?.starting)stopMusic()
     return
   }
+  if(show.value?.musicTitle) {
+    const track=recording(show.value.id)
+    alignRecording(track.audio)
+    track.audio.muted=false
+    if(track.audio.paused && !track.starting) {
+      track.starting=true
+      void track.audio.play().catch(()=>{
+        if(track!==recordedTrack || document.hidden)return
+        music.value=false
+        showError.value='无法播放此曲目，请重新点击开启演出音乐。'
+      }).finally(()=>{track.starting=false})
+    }
+    return
+  }
+  if(!concertAudio)return
   if(clock.value<nextMusic) return
   stopConcert?.()
   const ms=Math.min(16_000,showRemaining.value*1000,60000-showElapsed.value%60000)
@@ -480,7 +527,7 @@ onUnmounted(() => {
   window.removeEventListener('hashchange', syncStop)
   window.clearTimeout(mealTimer)
   clearDance()
-  stopConcert?.()
+  stopMusic()
   void concertAudio?.close()
   void audio?.close()
 })
@@ -607,7 +654,7 @@ function progress(project: Project): number {
           <template v-else>
             <h3>{{show.title}}</h3>
             <p>{{showStatus}}<template v-if="!showEnded"> · {{showStarted?showPhase+'，剩余':'距离开演'}} {{showRemaining}} 秒</template></p>
-            <p v-if="showStarted && !showEnded && musicTrack" class="small muted">演出曲目 {{musicTrack.name}}</p>
+            <p v-if="showStarted && !showEnded && musicTrack" class="small muted">演出曲目 {{show.musicTitle||musicTrack.name}}</p>
             <p v-if="showError" class="error" role="alert">{{showError}}</p>
             <a v-if="!signedIn" href="/?identity=user">登录后入座并领取成长值</a>
             <template v-else-if="audience">

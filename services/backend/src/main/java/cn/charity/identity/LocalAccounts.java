@@ -29,7 +29,7 @@ public class LocalAccounts {
     private final JdbcClient db;
     public LocalAccounts(JdbcClient db) { this.db=db; }
 
-    public record Credentials(String account, String password, String identity) {}
+    public record Credentials(String account,String password,String identity,Boolean remember) {}
     public record Recovery(String account, String code, String password) {}
     public record Registration(String account, String password, String nickname, String ageBand, boolean accepted,
                                String identity,String organization,String creditCode,String evidenceRef,LocalDate validTo,String staffCode,String staffNumber) {}
@@ -59,7 +59,7 @@ public class LocalAccounts {
 
     private void persistRoster(UUID actor,RosterInput input,boolean replace) {
         String number=staffNumber(input.staffNumber());
-        if (input.role()==null || !java.util.Set.of("SYSTEM_ADMIN","REVIEWER","FINANCE","AUDITOR").contains(input.role()))
+        if (input.role()==null || !java.util.Set.of("SYSTEM_ADMIN","REVIEWER","FINANCE","AUDITOR","ORG_REGISTRAR").contains(input.role()))
             throw ApiException.invalid("ROSTER_ROLE","请选择有效岗位");
         if (input.validDays()==null || input.validDays()<1 || input.validDays()>90)
             throw ApiException.invalid("ROSTER_EXPIRY","有效期请填写 1 至 90 天");
@@ -121,15 +121,14 @@ public class LocalAccounts {
         String identity=identity(input.identity());
         if ("org".equals(identity) && db.sql("SELECT EXISTS(SELECT 1 FROM local_account WHERE account_name=:name)")
             .param("name",name).query(Boolean.class).single()) {
-            UUID account=login(new Credentials(name,input.password(),identity)).userId();
+            UUID account=login(new Credentials(name,input.password(),identity,false)).userId();
             resubmit(account,input);
             return account;
         }
         String nickname=ProjectWorkflow.required(input.nickname(),40,"昵称");
-        String age=input.ageBand();
-        if (!("ADULT".equals(age) || "TEEN".equals(age) || "U14".equals(age))) {
-            throw ApiException.invalid("AGE_BAND_REQUIRED","请选择年龄段");
-        }
+        String age=input.ageBand()==null || !identity.equals("user") ? "UNKNOWN" : input.ageBand();
+        if (!java.util.Set.of("UNKNOWN","ADULT","TEEN","U14").contains(age))
+            throw ApiException.invalid("AGE_BAND_INVALID","年龄资料无效");
         byte[] salt=new byte[16];
         RANDOM.nextBytes(salt);
         byte[] hashed=hash(input.password(),salt);
@@ -218,15 +217,19 @@ public class LocalAccounts {
     }
 
     private String evidence(Registration input) {
-        if (input.validTo()==null || input.validTo().isBefore(LocalDate.now(ZoneOffset.UTC)))
+        if (input.validTo()==null || input.validTo().isBefore(LocalDate.now(ZoneOffset.ofHours(8))))
             throw ApiException.invalid("QUALIFICATION_DATE_INVALID","请填写有效的资质到期日期");
         return ProjectWorkflow.required(input.evidenceRef(),500,"资质材料编号");
     }
 
     private void checkOrganizationProfile(String credit,String name,String evidence,LocalDate day) {
-        var expected=db.sql("SELECT credit_code,organization,evidence_ref,valid_to FROM organization_registration_profile WHERE credit_code=:code")
-            .param("code",credit).query(RosterWorkbooks.OrganizationProfile.class).optional();
-        if (expected.isPresent() && !expected.get().equals(new RosterWorkbooks.OrganizationProfile(credit,name,evidence,day)))
+        var expected=db.sql("""
+            SELECT credit_code,organization,evidence_ref,valid_to,enabled FROM organization_registration_profile
+            WHERE credit_code=:code AND enabled=TRUE AND valid_to>=:today FOR UPDATE
+            """).param("code",credit).param("today",LocalDate.now(ZoneOffset.ofHours(8)))
+            .query(RosterWorkbooks.OrganizationProfile.class).optional()
+            .orElseThrow(()->ApiException.invalid("ORG_PROFILE_REQUIRED","该机构未列入有效注册清单，请联系资质管理员"));
+        if (!expected.equals(new RosterWorkbooks.OrganizationProfile(credit,name,evidence,day,true)))
             throw ApiException.invalid("ORG_PROFILE_MISMATCH","机构名称、资质材料编号或有效期与登记资料不一致");
     }
 
@@ -239,7 +242,7 @@ public class LocalAccounts {
             SELECT o.id FROM organization o JOIN org_member m ON m.org_id=o.id AND m.status='INVITED'
             JOIN local_staff_login l ON l.staff_id=m.staff_id
             WHERE l.user_id=:id AND o.status='CORRECTION' AND o.credit_code=:credit FOR UPDATE OF o
-            """).param("id",account.toString()).param("credit",input.creditCode()).query(String.class).optional()
+            """).param("id",account.toString()).param("credit",credit).query(String.class).optional()
             .orElseThrow(()->ApiException.conflict("ORGANIZATION_EXISTS","该账号已登记，或资质申请仍在审核中"));
         int revision=db.sql("SELECT MAX(revision)+1 FROM org_qualification WHERE org_id=:id AND qual_type='FUNDRAISING'")
             .param("id",org).query(Integer.class).single();

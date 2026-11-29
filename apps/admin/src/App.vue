@@ -10,6 +10,7 @@ import type { AuditRow, ChannelEvent, Counts, DonationTicket, GrowthRule, Ledger
 import ReviewActions from './ReviewActions.vue'
 import StaffRoster from './StaffRoster.vue'
 import OrganizationRegistrationProfiles from './OrganizationRegistrationProfiles.vue'
+import StageMusic from './StageMusic.vue'
 import type { LanternComment } from '../../shared/api'
 const lanternComments=ref<LanternComment[]>([])
 const props=defineProps<{allowSwitch:boolean;registered:boolean}>()
@@ -25,6 +26,7 @@ function issueRecovery(id:string,account:string){
 const sections = [
   ['overview','工作台','OVERVIEW'], ['projects','项目与机构','PROJECT'], ['finance','财务与票据','FINANCE'],
   ['community','内容与工单','COMMUNITY'], ['settings','用户与规则','SETTINGS'], ['audit','审计日志','AUDIT'],
+  ['registry','资质与舞台','REGISTRY'],
 ] as const
 type Section = typeof sections[number][0]
 const page = ref<Section>('overview')
@@ -33,7 +35,7 @@ const demoRole = ref('admin')
 const staff = ref<StaffRole[]>([])
 const roleChanges = ref<Record<string,string>>({})
 const can = (capability: string) => Boolean(access.value?.capabilities.includes(capability))
-const visibleSections = computed(() => sections.filter(section => can(section[2])))
+const visibleSections = computed(() => sections.filter(section => can(section[2]) && (section[0]!=='registry' || !can('SETTINGS'))))
 const totals = ref<Counts>()
 const events = ref<ChannelEvent[]>([])
 const projects = ref<Project[]>([])
@@ -152,6 +154,10 @@ function assumeRole() {
 }
 onMounted(()=>run(async()=>{
   access.value=await api<PlatformAccess>('/admin/access')
+  if(!can('OVERVIEW') && can('REGISTRY')){
+    page.value='registry'
+    moduleOpen.value=true
+  }
   await refresh()
 }))
 </script>
@@ -291,6 +297,7 @@ onMounted(()=>run(async()=>{
       <template v-else-if="page === 'settings'">
         <StaffRoster v-if="props.registered && can('SETTINGS')" />
         <OrganizationRegistrationProfiles v-if="props.registered && can('SETTINGS')" />
+        <StageMusic v-if="props.registered && can('REGISTRY')" />
         <section class="card"><h2>成长值配置 · 版本 {{ growthVersion }}</h2>
           <form class="horizontal short-form" @submit.prevent="mutate('/admin/growth-rules',{pointsPerFeed:growthPoints})">
             <label class="field">每份饲料成长值<input v-model.number="growthPoints" type="number" required min="1" max="100"></label><button :disabled="loading">更新规则</button>
@@ -316,13 +323,17 @@ onMounted(()=>run(async()=>{
           <div v-for="item in staff" :key="item.id" class="record">
             <p><strong>{{ statusName(item.role) }}</strong> · {{ item.name }}</p>
             <form v-if="item.role !== 'SYSTEM_ADMIN'" class="horizontal short-form" @submit.prevent="mutate('/admin/staff/' + item.id + '/role',{role:roleChanges[item.id]})">
-              <label class="field">岗位<select v-model="roleChanges[item.id]"><option value="REVIEWER">运营审核</option><option value="FINANCE">财务</option><option value="AUDITOR">审计只读</option></select></label>
+              <label class="field">岗位<select v-model="roleChanges[item.id]"><option value="REVIEWER">运营审核</option><option value="FINANCE">财务</option><option value="AUDITOR">审计只读</option><option value="ORG_REGISTRAR">资质与舞台管理员</option></select></label>
               <button :disabled="loading || roleChanges[item.id] === item.role">更新权限</button>
             </form>
           </div>
         </section>
       </template>
-      <section v-else class="card"><h2>审计日志</h2><p v-if="!logs.length" class="muted">暂无审计记录。</p>
+      <template v-else-if="page === 'registry' && props.registered && can('REGISTRY')">
+        <OrganizationRegistrationProfiles />
+        <StageMusic />
+      </template>
+      <section v-else-if="page==='audit'" class="card"><h2>审计日志</h2><p v-if="!logs.length" class="muted">暂无审计记录。</p>
         <article v-for="entry in logs" :key="entry.id" class="record">
           <div class="row"><strong>{{ entry.actionCode }} · {{ statusName(entry.state) }}</strong><span class="small muted">{{ chinaDateTime(entry.recordedAt) }}</span></div>
           <p class="small muted">操作者 {{ entry.actorRef }} · 对象 {{ entry.targetRef }}</p>

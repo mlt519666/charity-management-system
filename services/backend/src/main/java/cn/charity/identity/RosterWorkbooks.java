@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Profile("local & !prod")
 public class RosterWorkbooks {
-    private static final Set<String> ROLES=Set.of("SYSTEM_ADMIN","REVIEWER","FINANCE","AUDITOR");
+    private static final Set<String> ROLES=Set.of("SYSTEM_ADMIN","REVIEWER","FINANCE","AUDITOR","ORG_REGISTRAR");
     private final JdbcClient db;
     private final LocalAccounts accounts;
     public RosterWorkbooks(JdbcClient db,LocalAccounts accounts) { this.db=db; this.accounts=accounts; }
@@ -27,10 +27,10 @@ public class RosterWorkbooks {
     public record SheetRow(int row,List<String> values) {}
     public record SheetInput(List<SheetRow> rows) {}
     public record RowCheck(int row,String key,List<String> errors) {}
-    public record OrganizationProfile(String creditCode,String organization,String evidenceRef,LocalDate validTo) {}
+    public record OrganizationProfile(String creditCode,String organization,String evidenceRef,LocalDate validTo,Boolean enabled) {}
 
     public List<OrganizationProfile> organizations() {
-        return db.sql("SELECT credit_code,organization,evidence_ref,valid_to FROM organization_registration_profile ORDER BY credit_code")
+        return db.sql("SELECT credit_code,organization,evidence_ref,valid_to,enabled FROM organization_registration_profile ORDER BY credit_code")
             .query(OrganizationProfile.class).list();
     }
 
@@ -55,8 +55,35 @@ public class RosterWorkbooks {
 
     @Transactional
     public void saveOrganization(UUID actor,OrganizationProfile profile) {
+        store(actor,validateProfile(profile),true);
+    }
+
+    @Transactional
+    public void updateOrganization(UUID actor,String previous,OrganizationProfile input) {
+        var p=validateProfile(input);
+        try {
+            if(db.sql("""
+                UPDATE organization_registration_profile SET credit_code=:credit,organization=:name,
+                  evidence_ref=:evidence,valid_to=:date,enabled=COALESCE(:enabled,enabled) WHERE credit_code=:previous
+                """).param("credit",p.creditCode()).param("name",p.organization()).param("evidence",p.evidenceRef())
+                .param("date",p.validTo()).param("enabled",input.enabled()).param("previous",previous.toUpperCase(Locale.ROOT)).update()!=1)
+                throw ApiException.missing();
+        } catch(DuplicateKeyException duplicate) {
+            throw ApiException.conflict("ORG_PROFILE_EXISTS","该统一社会信用代码已在注册清单中");
+        }
+        auditOrganization(actor,p.creditCode(),"UPDATED");
+    }
+
+    @Transactional
+    public void toggleOrganization(UUID actor,String code,boolean enabled) {
+        if(db.sql("UPDATE organization_registration_profile SET enabled=:enabled WHERE credit_code=:code")
+            .param("enabled",enabled).param("code",code.toUpperCase(Locale.ROOT)).update()!=1)throw ApiException.missing();
+        auditOrganization(actor,code,enabled?"ENABLED":"DISABLED");
+    }
+
+    private static OrganizationProfile validateProfile(OrganizationProfile profile) {
         if (profile.validTo()==null) throw ApiException.invalid("PROFILE_DATE","请填写资质有效期");
-        store(actor,organization(List.of(safe(profile.creditCode()),safe(profile.organization()),safe(profile.evidenceRef()),profile.validTo().toString())),true);
+        return organization(List.of(safe(profile.creditCode()),safe(profile.organization()),safe(profile.evidenceRef()),profile.validTo().toString()));
     }
 
     private static String safe(String s) { return s==null?"":s; }
@@ -66,10 +93,13 @@ public class RosterWorkbooks {
             VALUES(:code,:name,:evidence,:date)
             """+(replace?" ON DUPLICATE KEY UPDATE organization=:name,evidence_ref=:evidence,valid_to=:date":""))
             .param("code",p.creditCode()).param("name",p.organization()).param("evidence",p.evidenceRef()).param("date",p.validTo()).update();
+        auditOrganization(actor,p.creditCode(),"SAVED");
+    }
+    private void auditOrganization(UUID actor,String code,String state) {
         db.sql("""
             INSERT INTO audit_log(actor_ref,action_code,target_ref,after_safe)
-            VALUES(:actor,'ORG_PROFILE_SAVED',:code,JSON_OBJECT('status','SAVED'))
-            """).param("actor",actor.toString()).param("code",p.creditCode()).update();
+            VALUES(:actor,'ORG_PROFILE_SAVED',:code,JSON_OBJECT('status',:state))
+            """).param("actor",actor.toString()).param("code",code).param("state",state).update();
     }
 
     private List<RowCheck> inspect(String kind,SheetInput input) {
@@ -119,9 +149,9 @@ public class RosterWorkbooks {
             throw ApiException.invalid("WORKBOOK_CODE","登记码须为 12 至 128 个字符，导出的清单需要重新填写此列");
         String role=switch(v.get(2)) {
             case "系统管理员" -> "SYSTEM_ADMIN"; case "运营审核" -> "REVIEWER";
-            case "财务" -> "FINANCE"; case "审计只读" -> "AUDITOR"; default -> v.get(2);
+            case "财务" -> "FINANCE"; case "审计只读" -> "AUDITOR"; case "资质与舞台管理员" -> "ORG_REGISTRAR"; default -> v.get(2);
         };
-        if (!ROLES.contains(role)) throw ApiException.invalid("WORKBOOK_ROLE","岗位填写系统管理员、运营审核、财务或审计只读");
+        if (!ROLES.contains(role)) throw ApiException.invalid("WORKBOOK_ROLE","请选择清单支持的平台岗位");
         if (!v.get(3).matches("[1-9][0-9]?") || Integer.parseInt(v.get(3))>90)
             throw ApiException.invalid("WORKBOOK_DAYS","有效期填写 1 至 90 的整数天数");
         return new LocalAccounts.RosterInput(v.get(0),v.get(1),role,Integer.parseInt(v.get(3)));
@@ -135,6 +165,6 @@ public class RosterWorkbooks {
         catch (java.time.format.DateTimeParseException failure) { throw ApiException.invalid("WORKBOOK_DATE","日期格式为 YYYY-MM-DD"); }
         if (day.isBefore(LocalDate.now(ZoneOffset.ofHours(8)))) throw ApiException.invalid("WORKBOOK_DATE","资质有效期已过");
         return new OrganizationProfile(code,ProjectWorkflow.required(v.get(1),150,"机构名称"),
-            ProjectWorkflow.required(v.get(2),500,"资质材料编号"),day);
+            ProjectWorkflow.required(v.get(2),500,"资质材料编号"),day,true);
     }
 }

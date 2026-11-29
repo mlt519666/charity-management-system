@@ -197,9 +197,10 @@ public class ProjectWorkflow {
             """).param("revision",review.subjectRevision()).param("id",id).update();
         db.sql("UPDATE review_request SET state='APPLIED' WHERE id=:id").param("id",review.id()).update();
         db.sql("""
-            INSERT INTO fundraising_show(project_id,starts_at,ends_at)
+            INSERT INTO fundraising_show(project_id,starts_at,ends_at,track_id)
             SELECT project_id,GREATEST(starts_at,NOW(6)+INTERVAL 45 SECOND),
-                   LEAST(ends_at,GREATEST(starts_at,NOW(6)+INTERVAL 45 SECOND)+INTERVAL 3 MINUTE)
+                   LEAST(ends_at,GREATEST(starts_at,NOW(6)+INTERVAL 45 SECOND)+INTERVAL 3 MINUTE),
+                   (SELECT track_id FROM stage_music_preference WHERE id=1)
             FROM project_version WHERE project_id=:id AND revision=:revision
               AND ends_at>GREATEST(starts_at,NOW(6)+INTERVAL 45 SECOND)
             """).param("id",id).param("revision",review.subjectRevision()).update();

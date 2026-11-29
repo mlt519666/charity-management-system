@@ -8,7 +8,7 @@ export class ApiError extends Error {
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
-  if (init.body) headers.set('Content-Type', 'application/json')
+  if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   const response = await fetch(API + path, { ...init, headers, credentials: 'same-origin' })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
@@ -116,7 +116,7 @@ const statusNames: Record<string, string> = {
   REQUESTED: '待开具', ISSUED: '已开具', VOID: '已作废', INVESTIGATING: '处理中', RESOLVED: '已解决',
   WISH: '许愿', LAMP: '河灯', REPORT: '举报', QUESTION: '咨询', COMPLAINT: '投诉',
   PROGRESS: '项目进展', CLOSE: '项目结项', ADULT: '成年人', U14: '未满 14 岁', TEEN: '未成年人', UNKNOWN: '未确认',
-  SYSTEM_ADMIN: '系统管理员', REVIEWER: '运营审核', FINANCE: '财务', AUDITOR: '审计只读',
+  SYSTEM_ADMIN: '系统管理员', REVIEWER: '运营审核', FINANCE: '财务', AUDITOR: '审计只读', ORG_REGISTRAR:'资质与舞台管理员',
 }
 export const statusName = (status: string) => statusNames[status] ?? status
 

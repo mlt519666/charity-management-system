@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class FundraisingShows {
     private final JdbcClient db;
     public FundraisingShows(JdbcClient db) { this.db=db; }
-    public record Show(String id,String title,OffsetDateTime startsAt,OffsetDateTime endsAt,boolean open) {}
+    public record Show(String id,String title,OffsetDateTime startsAt,OffsetDateTime endsAt,boolean open,String musicTitle) {}
     public record Performer(int slot,String nickname,String outfit,String act) {}
     public record Audience(List<Integer> occupied,Integer seat,Integer reward,int capacity,
                            List<Performer> performers,Integer performerSlot) {}
@@ -25,9 +25,10 @@ public class FundraisingShows {
 
     public List<Show> shows() {
         return db.sql("""
-            SELECT s.project_id id,v.title,s.starts_at,s.ends_at,p.fundraise_status='OPEN' open
+            SELECT s.project_id id,v.title,s.starts_at,s.ends_at,p.fundraise_status='OPEN' open,t.title music_title
             FROM fundraising_show s JOIN project p ON p.id=s.project_id
             JOIN project_version v ON v.project_id=p.id AND v.revision=p.published_revision
+            LEFT JOIN stage_track t ON t.id=s.track_id
             WHERE s.ends_at>NOW(6)-INTERVAL 1 DAY AND s.starts_at<=NOW(6)+INTERVAL 1 DAY
               AND (p.fundraise_status='OPEN' OR s.starts_at<=NOW(6))
             ORDER BY s.starts_at DESC LIMIT 50
