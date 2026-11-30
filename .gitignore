@@ -9,3 +9,4 @@
 charity-preview-*.zip
 *.log
 ~$*.docx
+!/docs/LINK公益技术设计与运维说明.docx

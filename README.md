@@ -75,6 +75,8 @@ docker compose up --build -d --wait
 
 ## 源码与构建
 
+项目架构、技术栈、业务流程、数据库 ER 图、56 张业务表字段及故障处理见 [技术设计与运维说明](docs/technical-design.md)。可下载 [Word 文档](docs/LINK公益技术设计与运维说明.docx)。
+
 - `apps/web`、`apps/org`、`apps/admin` 是三个 Vue 3 / TypeScript 前端，`apps/shared` 提供共用组件。
 - `services/backend` 使用 Java 21、Spring Boot、MySQL 8.4 和 Flyway，`contracts/openapi/local-v1.json` 记录 API。
 - `pnpm typecheck` 检查前端类型，`pnpm contract:check` 检查 API 合约。启动本地环境后可运行 `pnpm smoke` 验收业务。
