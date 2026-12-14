@@ -1,5 +1,13 @@
 # LINK公益
 
+## Architecture & Playbook
+
+Vue 与 TypeScript 组织三端任务界面，Three.js 绘制轻量互动场景。Java 模块化单体与 MySQL 保存账号、审核版本、配额和账本，数据库事务、唯一约束及持久任务处理重试与并发正确性。同源 Nginx 与 Compose 提供交付入口。
+
+通用方案、PRD 触发词与取舍记录在独立的 [engineering-playbook](https://github.com/mlt519666/engineering-playbook)。本项目的 [脱敏案例](https://github.com/mlt519666/engineering-playbook/blob/main/cases/three-portal-interaction.md)、[选型 ADR](https://github.com/mlt519666/engineering-playbook/blob/main/adr/0005-three-portal-stack.md)、[前端演进](https://github.com/mlt519666/engineering-playbook/blob/main/templates/frontend/business-scene.md)和[事务模板](https://github.com/mlt519666/engineering-playbook/blob/main/templates/backend-concurrency/transactional-workflow.md)均链接回源码证据。
+
+业务功能基线为 77b67a0，文档基线为 2d4bdec。历史验证包含业务回归、公网协议与手机视口模拟。吞吐、P99、容量与真实手机帧率尚无同条件基准，不能据此承诺性能。新项目按需求参考，完成后按[增量维护协议](https://github.com/mlt519666/engineering-playbook/blob/main/MAINTENANCE.md)回填已验证经验。
+
 LINK公益是一个三端公益流程演示系统。用户在星河场景里查看项目、模拟捐赠和参加演出。组织方管理资质与募集项目，平台后台负责审核、财务、内容和权限。三端共用 Java 服务和 MySQL 数据，所有捐赠与退款均为模拟交易。
 
 ## 在线体验
